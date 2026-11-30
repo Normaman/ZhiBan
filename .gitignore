@@ -2,4 +2,5 @@ node_modules/
 apps/web/dist/
 .runtime/
 infra/
+.vscode/
 services/core-service/target/
