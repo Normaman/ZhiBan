@@ -1,4 +1,4 @@
-"""Local embeddings + scoped pgvector search + BM25/RRF + local cross-encoder.
+"""本地向量模型 + 店铺隔离的 pgvector + 关键词/向量融合 + 本地重排。
 
 Only derived vectors live here. Spring's immutable knowledge snapshots remain authoritative.
 """
@@ -15,12 +15,14 @@ from .model_catalog import MODELS
 
 
 def passages(entry):
+    """把一条知识切成有重叠的短段，兼顾召回精度和上下文完整度。"""
     text = entry["text"]
     title = str(entry.get("title", ""))[:60]
     return [f"{title}\n{text[start : start + 400]}" for start in range(0, len(text), 340)]
 
 
 def fuse(keyword, vector, limit=20):
+    """用 RRF 合并关键词与向量的名次；分数只表达排序，不是置信概率。"""
     scores = {}
     for ranking in (keyword, vector):
         for index, key in enumerate(dict.fromkeys(ranking), 1):
@@ -29,7 +31,9 @@ def fuse(keyword, vector, limit=20):
 
 
 class HybridIndex:
+    """管理本地 embedding/reranker 模型和 PostgreSQL 向量索引访问。"""
     def __init__(self):
+        """加载本地 embedding 和 reranker 模型，并检查向量维度与模型版本。"""
         import torch
         from huggingface_hub import snapshot_download
         from sentence_transformers import CrossEncoder, SentenceTransformer
@@ -58,6 +62,7 @@ class HybridIndex:
 
     @staticmethod
     def connection():
+        """创建带连接和查询超时的 pgvector 数据库连接。"""
         import psycopg
 
         return psycopg.connect(
@@ -71,6 +76,11 @@ class HybridIndex:
         )
 
     def ensure(self, context):
+        """确保本店铺、知识版本、模型版本对应的向量已写入。
+
+        知识快照由 Spring 管理；这里存的只是可重建的派生向量。
+        fingerprint 用来发现同一版本内容被改写，禁止静默覆盖。
+        """
         shop, version = context.get("shop_id"), context.get("knowledge_version")
         entries = context.get("knowledge_index", context.get("knowledge", []))
         if not shop or not version or not entries:
@@ -95,6 +105,7 @@ class HybridIndex:
                 ]
                 if len(segments) > 15000:
                     raise ValueError("RAG_INDEX_TOO_LARGE")
+                # 批量编码比逐条调用模型快；向量归一化后可用 cosine distance 排序。
                 vectors = self.embedding.encode(
                     [s[2] for s in segments],
                     batch_size=32,
@@ -129,6 +140,7 @@ class HybridIndex:
         self.ready.add(cache_key)
 
     def search(self, context, entries, query, limit=5):
+        """先取关键词和向量候选，再融合排名并由交叉编码器重排。"""
         if not entries or not query.strip():
             return rank(entries, query, limit), {
                 "mode": "hybrid",
@@ -158,6 +170,7 @@ class HybridIndex:
                     ),
                 ).fetchall()
             vector = list(dict.fromkeys(row[0] for row in rows))[:20]
+            # RRF 只综合两种检索的名次，不直接把某一种检索分数当作事实可信度。
             selected = fuse([e["source_id"] for e in keyword], vector)
             best_parts = {}
             for source, part in rows:
@@ -178,7 +191,7 @@ class HybridIndex:
                 else []
             )
             ordered = sorted(zip(selected, scores), key=lambda item: -float(item[1]))
-            # Scores rank relevance; they are not calibrated factual confidence.
+            # reranker 分数只用于相关性排序，不是“事实正确概率”；后续还要校验证据。
             # The Agent's evidence verifier decides whether a reply is supported.
             chosen = [by_id[source] for source, _ in ordered][:limit]
             return chosen, {
@@ -197,6 +210,7 @@ _initialization = threading.Lock()
 
 
 def backend():
+    """并发安全的单例入口，避免每个请求重复加载大模型。"""
     global _backend
     with _initialization:
         if _backend is None:
@@ -205,6 +219,7 @@ def backend():
 
 
 async def search(context, entries, query):
+    """异步检索入口。RAG 不可用时显式降级到 BM25，并在 trace 标明降级。"""
     global _available
     if os.getenv("RAG_ENABLED", "0") != "1":
         return rank(entries, query), {"mode": "bm25"}
@@ -231,6 +246,7 @@ _available = False
 
 
 def warmup():
+    """启动预热：加载本地模型并检查向量数据库连通性。"""
     global _available
     instance = backend()
     with instance.connection() as db:
@@ -239,6 +255,7 @@ def warmup():
 
 
 def status():
+    """返回当前实际检索模式，区分正常混合检索和降级状态。"""
     enabled = os.getenv("RAG_ENABLED", "0") == "1"
     return {
         "mode": "hybrid" if enabled and _available else "bm25_degraded" if enabled else "bm25",

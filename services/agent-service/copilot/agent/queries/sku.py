@@ -8,11 +8,12 @@ from ..tool_registry import SkuQuery as SkuQuery
 
 
 def yuan(cents):
+    """平台以分传价；只转换合法正整数，不把空值伪装成 0 元。"""
     return f"{Decimal(cents) / 100:.2f}" if type(cents) is int and cents > 0 else None
 
 
 def summarize(detail, params):
-    """Compare every observed row before limiting presentation; unknown values never become zero."""
+    """过滤规格并计算最低价、库存完整性；先比较全量已取数据再限制展示条数。"""
     key = "group_price_cents" if params.price_basis == "group" else "single_price_cents"
     query = params.spec_query.strip().casefold()
     rows = [
@@ -27,6 +28,7 @@ def summarize(detail, params):
             for word in query.split()
         )
     ]
+    # 只有 SKU 列表完整、上架状态/价格信息足够时才允许声称“最低”。
     complete = not detail.get("skus_truncated", False) and len(
         detail.get("skus", [])
     ) == detail.get("sku_count")
@@ -76,6 +78,8 @@ def summarize(detail, params):
 
 
 async def lookup_skus(connector, context, params, cite):
+    """查询单商品 SKU 详情，生成逐规格价格/库存证据及最低价证据。"""
+    # SKU 必须对应明确商品；未选中商品时返回缺少商品信息，不扩大搜索范围。
     goods = params.goods_id or context.get("product_context", {}).get("goods_id")
     if not goods:
         return {
@@ -91,6 +95,7 @@ async def lookup_skus(connector, context, params, cite):
         raise
     if str(detail.get("goods_id")) != goods or not detail.get("fetched_at"):
         raise BusinessToolError("PRODUCT_DETAIL_SCOPE_MISMATCH")
+    # 先做确定性筛选和比价，再把平台字段逐条登记为 evidence。
     result = summarize(detail, params)
     basis = "普通拼单价" if params.price_basis == "group" else "单买价"
     evidence = []
@@ -132,6 +137,7 @@ async def lookup_skus(connector, context, params, cite):
             inventory_evidence_ids.append(evidence[-1]["evidence_id"])
     cheapest = result["cheapest"]
     minimum = yuan(cheapest[0][result["price_key"]]) if cheapest else None
+    # 并列最低规格作为一条单独证据；注明价格口径及未计入的优惠、运费。
     if cheapest:
         ids = [str(s["sku_id"]) for s in cheapest[:20]]
         comparison = f"按{basis}比较{'已上架且有库存' if params.in_stock_only else '已上架'}的匹配规格，最低为 {minimum} 元，共 {len(cheapest)} 项并列；对应 SKU：{'、'.join(ids)}。"
@@ -150,6 +156,7 @@ async def lookup_skus(connector, context, params, cite):
                 }
             )
         )
+    # 仅当规格清单及每条库存都完整时才给出合计库存。
     if result["inventory_total"] is not None:
         identity = hashlib.sha256(params.spec_query.encode()).hexdigest()[:16]
         evidence.append(

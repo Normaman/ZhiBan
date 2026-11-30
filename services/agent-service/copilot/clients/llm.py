@@ -1,4 +1,4 @@
-"""Normalized model transport, adapted from the upstream LLMClient contract.
+"""统一的模型 HTTP 调用层。
 
 Supports providers exposing the Chat Completions tool-calling protocol. Credentials,
 prompts, tool arguments and raw provider responses never enter application logs.
@@ -12,11 +12,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class FunctionCall(BaseModel):
+    """模型请求执行的函数名称及 JSON 参数字符串。"""
     name: str = Field(min_length=1, max_length=100)
     arguments: str = Field(max_length=16000)
 
 
 class ToolCall(BaseModel):
+    """一次工具调用；模型 API 常以 id 关联后续工具结果。"""
     model_config = ConfigDict(extra="ignore")
     id: str = Field(min_length=1, max_length=200)
     type: str = "function"
@@ -25,11 +27,13 @@ class ToolCall(BaseModel):
 
 @dataclass(frozen=True)
 class LLMResponse:
+    """把不同模型服务的响应整理成项目内部一致的格式。"""
     content: str | None
     tool_calls: list[ToolCall]
     usage: dict[str, int] | None = None
 
     def message(self):
+        """还原成对话历史中的 assistant 消息，以便接回工具调用循环。"""
         message = {"role": "assistant", "content": self.content or ""}
         if self.tool_calls:
             message["tool_calls"] = [call.model_dump() for call in self.tool_calls]
@@ -37,10 +41,18 @@ class LLMResponse:
 
 
 class LLMClient:
+    """向 OpenAI Chat Completions 兼容接口发送请求，不记录密钥和原始内容。"""
     def __init__(self, settings):
+        """保存模型地址、密钥、模型名和超时等配置的读取对象。"""
         self.settings = settings
 
     async def chat(self, messages, tools=None, *, use_tools=True, parallel_tool_calls=None):
+        """发起一次模型调用。
+
+        messages 是上下文；tools 是可选工具 schema。返回值可能含自然语言，
+        也可能含 tool_calls。这里不执行工具，只负责网络请求和响应格式校验。
+        """
+        # 先构造统一请求体，下面按服务商兼容要求补充少量参数。
         body = {
             "model": self.settings.llm_model,
             "messages": messages,
@@ -52,10 +64,12 @@ class LLMClient:
         # mode rather than persisting or replaying private reasoning.
         if urlsplit(self.settings.llm_url).hostname == "api.deepseek.com":
             body["thinking"] = {"type": "disabled"}
+        # 有工具 schema 且本轮允许工具时，开启模型的 function calling。
         if tools and use_tools:
             body.update(tools=tools, tool_choice="auto")
             if parallel_tool_calls is not None:
                 body["parallel_tool_calls"] = parallel_tool_calls
+        # 每次请求使用有界超时；关闭环境代理继承，避免服务端请求意外走个人代理。
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(20, connect=5), follow_redirects=False, trust_env=False
         ) as client:
@@ -67,6 +81,7 @@ class LLMClient:
             response.raise_for_status()
             if len(response.content) > 256000:
                 raise ValueError("MODEL_RESPONSE_TOO_LARGE")
+            # 解析并限制响应大小、调用数量和类型，避免异常响应进入后续执行流程。
             payload = response.json()
             choice = payload["choices"][0]
             if choice.get("finish_reason") in {"length", "content_filter"}:

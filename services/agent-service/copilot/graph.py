@@ -1,4 +1,4 @@
-"""Risk gate plus a model/tool subgraph, or explicit model-free evidence extraction."""
+"""客服草稿外层 LangGraph：先过安全门，再选择检索路径或模型 Agent。"""
 
 import asyncio
 import re
@@ -24,6 +24,7 @@ TOPICS = [
 
 
 class State(TypedDict, total=False):
+    """外层图共享状态。节点返回部分字段，LangGraph 将更新合并回此状态。"""
     context: dict
     topic: str
     risk_codes: list[str]
@@ -42,17 +43,24 @@ class State(TypedDict, total=False):
 
 
 class DraftGraph:
+    """一次客服问题从安全判断、证据准备到草稿结果的流程图。"""
+
     def __init__(self, settings, connector):
+        """保存依赖并编译外层图；后续每条消息调用同一编译图。"""
         self.settings = settings
         self.connector = connector
         self.agent = ModelAgent(settings, connector)
+        # 注册图节点。每个节点是一个函数，接收当前状态并返回需要更新的字段。
         graph = StateGraph(State)
         graph.add_node("policy_gate", self.gate)
         graph.add_node("understand", self.understand)
         graph.add_node("retrieve", self.retrieve)
         graph.add_node("compose", self.compose)
         graph.add_node("model_agent", self.run_model)
+        # 主干：START → policy_gate →（理解/检索/人工收尾）→ END。
+        # model_agent 内部另有工具循环，外层图不展开其节点细节。
         graph.add_edge(START, "policy_gate")
+        # 安全门直接发现问题时去 compose 收尾；否则有模型走意图理解，无模型走检索。
         graph.add_conditional_edges(
             "policy_gate",
             lambda s: (
@@ -63,6 +71,7 @@ class DraftGraph:
                 else "retrieve"
             ),
         )
+        # 意图理解发现风险就收尾转人工；安全时才进入模型工具 Agent。
         graph.add_conditional_edges(
             "understand", lambda s: "compose" if s.get("outcome") else "model_agent"
         )
@@ -72,6 +81,7 @@ class DraftGraph:
         self.graph = graph.compile()
 
     def gate(self, state):
+        """模型调用前的规则检查：批量大小、消息类型、风险、歧义和规范长度。"""
         context = state["context"]
         msg = context["message"]
         history = (
@@ -169,6 +179,7 @@ class DraftGraph:
         return {"topic": topic or "unknown", "risk_codes": []}
 
     async def understand(self, state):
+        """调用意图分析模型；失败或识别到风险诉求时安全地转人工。"""
         if not self.settings.nlu_enabled:
             return {}
         try:
@@ -207,10 +218,12 @@ class DraftGraph:
         return {"context": context, "understanding": understanding, "order_context": order}
 
     async def run_model(self, state):
+        """调用内层 ModelAgent 图，并把最终草稿引用转换为外层 evidence。"""
         result = await self.agent.generate(state["context"])
         return {**result, "evidence": result["citations"]}
 
     async def retrieve(self, state):
+        """模型未配置时的有限检索路径：取证据后走抽取式回复，不调用生成模型。"""
         context = state["context"]
         topic = state["topic"]
         text = context["message"]["content"]
@@ -322,6 +335,7 @@ class DraftGraph:
         }
 
     async def compose(self, state):
+        """把依据不足、需人工或检索到的材料整理成工作台可显示的结果。"""
         outcome = state.get("outcome", "insufficient_evidence")
         clarification = (
             "还不能确定数量问题指的是当前库存还是每份包含数量，请人工确认。"
@@ -361,6 +375,7 @@ class DraftGraph:
         return {"content": content, "evidence": evidence, "engine": engine}
 
     async def _generate_single(self, context):
+        """处理单条咨询；将超时、安全拒绝等情况归一化为统一结果结构。"""
         pending = context.get("pending_questions", [])
         if pending:
             context = {
@@ -373,6 +388,7 @@ class DraftGraph:
                 },
             }
         try:
+            # ainvoke 是 LangGraph 异步执行入口；外层 wait_for 限制整个问题的耗时。
             state = await asyncio.wait_for(
                 self.graph.ainvoke({"context": context}), timeout=self.settings.agent_timeout
             )
@@ -415,4 +431,5 @@ class DraftGraph:
         }
 
     async def generate(self, context):
+        """批量咨询入口：由 batch 模块拆分调度问题，再调用单条处理函数。"""
         return await generate_batch(context, self.settings, self._generate_single)

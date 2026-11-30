@@ -1,4 +1,7 @@
-"""Single source of truth for model-visible tool contracts and access metadata."""
+"""模型可见工具的唯一目录：描述、参数、执行函数和权限元数据都在这里。
+
+模型只看得到 schema 并提出调用请求；是否允许、如何执行仍由 ToolExecutor 决定。
+"""
 
 from dataclasses import dataclass
 from typing import Literal
@@ -7,10 +10,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class Parameters(BaseModel):
+    """所有工具参数的共同基类；extra=forbid 禁止模型夹带未定义参数。"""
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
 class ProductQuery(Parameters):
+    """商品目录或商品知识查询的参数。字段说明会进入模型收到的工具 schema。"""
     query: str = Field(
         default="",
         max_length=200,
@@ -31,11 +36,13 @@ class ProductQuery(Parameters):
 
 
 class PolicyQuery(Parameters):
+    """客服政策/FAQ 检索参数。topic 限制为系统支持的知识分类。"""
     query: str = Field(default="", max_length=200)
     topic: str = Field(pattern="^(shipping|policy|faq)$")
 
 
 class SkuQuery(Parameters):
+    """单个已确定商品的规格、价格和可售库存查询参数。"""
     goods_id: str | None = Field(default=None, min_length=1, max_length=200)
     spec_query: str = Field(
         default="",
@@ -51,6 +58,7 @@ class SkuQuery(Parameters):
 
 
 class ShippingQuery(Parameters):
+    """运费模板和发货时效查询参数；只收省级地区，不收买家详细地址。"""
     goods_id: str | None = Field(default=None, min_length=1, max_length=200)
     province: str = Field(
         default="",
@@ -70,6 +78,11 @@ class Handoff(Parameters):
 
 @dataclass(frozen=True)
 class ToolSpec:
+    """一项工具的静态配置。
+
+    handler 对应 ToolExecutor 中的方法名；param_model 用于运行时校验；
+    timeout_seconds 限制执行时长。side_effect 等属性供安全策略识别副作用。
+    """
     name: str
     description: str
     param_model: type[BaseModel]
@@ -82,6 +95,7 @@ class ToolSpec:
     side_effect: bool = False
 
     def schema(self):
+        """转换为模型 API 所需的 function-calling JSON Schema 格式。"""
         return {
             "type": "function",
             "function": {
@@ -92,6 +106,7 @@ class ToolSpec:
         }
 
 
+# 下方是开放给 Agent 的工具白名单。只读查询为主，转人工工具只提出建议，不直接接管平台会话。
 TOOL_SPECS = (
     ToolSpec(
         "get_order_details",
@@ -154,4 +169,5 @@ TOOL_SPECS = (
     ),
 )
 
+# 执行器按名称快速查找配置；模型返回未知名称时会被拒绝。
 TOOL_SPECS_BY_NAME = {spec.name: spec for spec in TOOL_SPECS}

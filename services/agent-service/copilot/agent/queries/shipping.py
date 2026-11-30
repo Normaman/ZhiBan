@@ -1,4 +1,4 @@
-"""Read current product delivery settings; never infer a universal free-shipping promise."""
+"""查询商品发货与运费规则；缺失地区不能被推断为包邮。"""
 
 from ...business_errors import BusinessToolError
 
@@ -16,6 +16,7 @@ PROVINCES = dict(
 
 
 def duration(seconds):
+    """把平台发货秒数转换为易读的小时或天数。"""
     if type(seconds) is not int or seconds <= 0:
         return ""
     number, unit = (seconds / 3600, "小时") if seconds <= 172800 else (seconds / 86400, "天")
@@ -23,6 +24,8 @@ def duration(seconds):
 
 
 async def lookup_shipping(connector, context, params, cite):
+    """按商品查询发货时效、预售和运费模板，并产生平台来源证据。"""
+    # 商品 ID 必须来自工具参数或当前会话绑定信息，不能在商品不明确时猜选。
     goods = params.goods_id or context.get("product_context", {}).get("goods_id")
     if not goods:
         return {"evidence": [], "missing": "product_selection"}
@@ -30,6 +33,7 @@ async def lookup_shipping(connector, context, params, cite):
     if str(detail.get("goods_id")) != goods or not detail.get("fetched_at"):
         raise BusinessToolError("PRODUCT_DETAIL_SCOPE_MISMATCH")
     shipping, freight = detail.get("shipping", {}), detail.get("freight", {})
+    # 对未同步的运费/发货详情再取一次；这不是无限重试，且仍核对返回商品 ID。
     if (
         shipping.get("mode") == "unknown"
         and freight.get("status") != "synced"
@@ -42,6 +46,7 @@ async def lookup_shipping(connector, context, params, cite):
     lines = []
     if shipping.get("mode") not in (None, "unknown"):
         lines.append(shipping["summary"])
+    # 只有运费/时效按 SKU 配置且用户明确提供规格时，才查找唯一匹配 SKU。
     if shipping.get("mode") == "by_sku" and params.spec_query:
         matches = [
             sku
@@ -70,6 +75,7 @@ async def lookup_shipping(connector, context, params, cite):
     evidence = []
 
     def reference(suffix, text):
+        """将不同类别的发货/运费事实分别登记，保留商品和平台更新时间。"""
         return cite(
             {
                 "source_type": "platform_product",
@@ -84,6 +90,7 @@ async def lookup_shipping(connector, context, params, cite):
         evidence.append(reference("shipping", "；".join(lines)))
     freight_lines = []
     decision = "unknown"
+    # 把平台运费规则转成可读依据，并单独计算用户所问省份的规则结果。
     if freight.get("status") == "synced":
         freight_lines = [
             "包邮地区：" + ("、".join(freight["free_regions"]) or "无"),

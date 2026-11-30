@@ -1,4 +1,4 @@
-"""Bounded model → tool → model loop migrated to LangGraph nodes.
+"""用 LangGraph 执行有轮次上限的“模型 → 工具 → 模型”流程。
 
 Unlike the desktop loop, a run can only propose a draft or handoff. The loop
 has no access to the platform sender or business database. Run history comes
@@ -24,6 +24,7 @@ from .understanding import analyze
 from .validation import build_validator
 
 
+# plan_execute 模式先让模型提交只读计划；此计划不是可修改业务数据的工具。
 PLAN_TOOL = {
     "type": "function",
     "function": {
@@ -55,12 +56,20 @@ PLAN_TOOL = {
 
 
 class ModelAgent:
+    """单次客服问题的模型工具编排器；最终只返回草稿和依据。"""
+
     def __init__(self, settings, connector, client=None):
+        """保存配置、Spring connector，并允许注入模型客户端。"""
         self.settings = settings
         self.connector = connector
         self.client = client or LLMClient(settings)
 
     async def generate(self, context):
+        """准备上下文、工具和图，然后运行一次 Agent 流程。
+
+        context 由 Spring 业务服务提供；本方法不负责审批或给买家发送消息。
+        """
+        # 每轮新建 ToolExecutor，因此查询缓存、证据和 trace 均只属于本次运行。
         tools = ToolExecutor(context, self.connector, self.settings.tool_concurrency)
         social_only = context.get("understanding", {}).get("intents") == ["social"]
         inventory_question = (
@@ -68,6 +77,7 @@ class ModelAgent:
             if context.get("understanding")
             else asks_inventory(context["message"]["content"])
         )
+        # 将历史、当前消息和系统提示词整理成模型 API 所需的 messages 数组。
         messages, history_truncated = conversation_messages(context)
         guidelines = response_guidelines(context)
         if len(guidelines) > 30 or sum(len(e["evidence_text"]) for e in guidelines) > 16000:
@@ -91,6 +101,7 @@ class ModelAgent:
                 },
             )
         model_calls = 0
+        # 三种模式主要区别在工具调用节奏；下方仍使用同一份权限和证据校验逻辑。
         strategy = getattr(self.settings, "evaluation_strategy", "current")
         if strategy not in {"current", "react", "plan_execute"}:
             raise ValueError("INVALID_EVALUATION_STRATEGY")
@@ -165,6 +176,7 @@ class ModelAgent:
         }
 
         def recover(state, issues):
+            """校验失败时决定是否允许回到模型补查；恢复次数和轮数都有限制。"""
             # Semantic replanning requires the structured understanding stage.
             # With NLU disabled, only citation recovery remains available.
             if not self.settings.nlu_enabled and issues != ["citation_missing"]:
@@ -195,6 +207,7 @@ class ModelAgent:
             }
 
         async def replan(state):
+            """把校验反馈交给意图分析，再更新对话消息并回到模型节点。"""
             nonlocal model_calls, social_only, inventory_question
             if self.settings.nlu_enabled:
                 model_calls += 1
@@ -244,6 +257,7 @@ class ModelAgent:
             }
 
         async def model(state):
+            """图节点：向模型询问下一步；返回可能含工具调用的 assistant 消息。"""
             nonlocal model_calls
             if tools.needs_human or tools.blocked_error:
                 return {"calls": []}
@@ -265,6 +279,7 @@ class ModelAgent:
             }
 
         async def execute(state):
+            """图节点：执行模型请求的工具，并把结果作为 tool 消息追加到状态。"""
             results = (
                 [await tools.execute(call) for call in state["calls"]]
                 if strategy == "react"
@@ -273,6 +288,7 @@ class ModelAgent:
             return {"messages": [*state["messages"], *results], "calls": []}
 
         def record_call():
+            """记录额外的格式修复/审核模型调用，供运行状态统计。"""
             nonlocal model_calls
             model_calls += 1
 
@@ -289,12 +305,14 @@ class ModelAgent:
         )
 
         async def finalize(state):
+            """图节点：交给 validator 检查草稿、证据和引用。"""
             result = await finalize_answer(state)
             if result.get("replan_requested"):
                 return result
             return {**result, "replan_requested": False}
 
         def route(state):
+            """条件路由：有工具调用且未达到上限则执行工具，其余情况进入校验。"""
             if (
                 tools.needs_human
                 or not state.get("calls")
@@ -303,6 +321,7 @@ class ModelAgent:
                 return "validate_draft"
             return "execute_tools"
 
+        # 下面定义 LangGraph 的节点和有向边；条件边实现模型与工具之间的循环。
         graph = StateGraph(AgentState)
         graph.add_node("call_model", model)
         graph.add_node("execute_tools", execute)
@@ -319,6 +338,7 @@ class ModelAgent:
         )
         graph.add_edge("replan", "call_model")
         try:
+            # recursion_limit 防止图节点异常循环；wait_for 限制整次运行时长。
             result = await asyncio.wait_for(
                 graph.compile().ainvoke(
                     {"messages": messages, "rounds": 1 if strategy == "plan_execute" else 0},

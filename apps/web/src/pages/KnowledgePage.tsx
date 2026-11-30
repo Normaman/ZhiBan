@@ -9,7 +9,6 @@ import KnowledgeLibrary from "../components/KnowledgeLibrary";
 import ProductCatalog from "../components/ProductCatalog";
 import KnowledgeTransfer from "../components/KnowledgeTransfer";
 import KnowledgeGovernance from "../components/KnowledgeGovernance";
-import KnowledgeSearch from "../components/KnowledgeSearch";
 import { knowledgeTopics as topics } from "../knowledge";
 import type {
   Shop,
@@ -413,7 +412,6 @@ export default function KnowledgePage({
           setMessage("知识版本已更新；已有回复草稿需重新生成。");
         }}
       />
-      <KnowledgeSearch shop={shop} products={products} />
       <div className="knowledge-layout">
         <section className="card">
           <div className="card-heading">

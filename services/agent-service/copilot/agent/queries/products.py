@@ -1,4 +1,4 @@
-"""Catalog fact handlers; authority stays with Core and versioned sources."""
+"""商品目录查询工具；实时商品数据由 Spring 连接层返回。"""
 
 import re
 
@@ -8,8 +8,10 @@ from ..catalog import search_catalog
 
 
 async def products(execution, params):
+    """查询当前商品或目录商品，按查询范围生成证据和可选商品卡片。"""
     products = await execution.connector.products()
     understanding = execution.context.get("understanding", {})
+    # 目录模式用于另找/比较店铺其他商品；current 模式只查会话绑定商品。
     if params.scope == "catalog" or (
         understanding.get("product_scope") == "catalog" and not params.goods_id
     ):
@@ -22,6 +24,7 @@ async def products(execution, params):
             execution.missing.add("product_selection")
             return {"error": "CATALOG_KEYWORDS_REQUIRED", "evidence": []}
         execution.catalog_products = products
+        # 跨商品最低价需要 SKU 级复核，不能只用目录列表价做结论。
         if params.comparison == "lowest_in_stock_price":
             return await execution.catalog_price_comparison(params, products, keywords)
         result = search_catalog(
@@ -45,6 +48,7 @@ async def products(execution, params):
         if not result["available_count"] and result["unknown_stock_count"]:
             execution.missing.add("inventory_unavailable")
         return result
+    # 处理“这款”“还有货吗”等指代：只有可信上下文已绑定商品时才省略商品名称查询。
     context_id = execution.context.get("product_context", {}).get("goods_id")
     generic = not params.query.strip() or bool(
         re.fullmatch(
@@ -107,6 +111,7 @@ async def products(execution, params):
 
 
 async def catalog_price_comparison(execution, params, products, keywords):
+    """比较目录候选商品的最低价；记录完整性不足时不宣称全目录最低。"""
     execution.missing.difference_update(
         {
             "product_query_failed",

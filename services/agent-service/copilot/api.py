@@ -1,4 +1,4 @@
-"""HTTP authentication, request tracing, and thin route handlers."""
+"""FastAPI 路由入口：鉴权、请求追踪，并把 Agent 请求转给 RuntimePool。"""
 
 import re
 import secrets
@@ -17,12 +17,15 @@ from .model_configuration import ModelConfiguration, test_configuration
 
 
 def register_routes(app, settings):
+    """注册 Agent 服务的 HTTP 路由和中间件；业务数据仍由 Spring Core 管理。"""
     async def authorize(x_internal_token: str = Header(default="")):
+        """内部接口共享的服务间令牌校验，使用常量时间比较避免直接字符串比较。"""
         if not secrets.compare_digest(settings.token, x_internal_token) or not settings.token:
             raise HTTPException(401, "UNAUTHORIZED")
 
     @app.middleware("http")
     async def trace(request: Request, call_next):
+        """为每个 HTTP 请求补 trace ID，并记录耗时和 HTTP 状态，不记录请求正文。"""
         trace_id = request.headers.get("X-Trace-Id", "")
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", trace_id):
             trace_id = str(uuid.uuid4())
@@ -40,6 +43,7 @@ def register_routes(app, settings):
 
     @app.exception_handler(ValueError)
     async def invalid(request, error):
+        """将业务状态冲突转换为固定 409 响应，避免泄露异常内部内容。"""
         return Response(
             content='{"detail":"CONFLICT_OR_INVALID_STATE"}',
             status_code=409,
@@ -48,6 +52,7 @@ def register_routes(app, settings):
 
     @app.exception_handler(httpx.HTTPError)
     async def downstream(request, error):
+        """Spring 等下游 HTTP 服务不可用时，统一返回 503。"""
         return Response(
             content='{"detail":"CORE_UNAVAILABLE"}',
             status_code=503,
@@ -56,6 +61,7 @@ def register_routes(app, settings):
 
     @app.get("/health")
     async def health():
+        """容器健康检查端点；只报告服务状态及当前是否配置模型。"""
         return {
             "status": "ok",
             "agent_mode": "model" if settings.model_configured else "extractive",
@@ -63,6 +69,7 @@ def register_routes(app, settings):
 
     @app.get("/metrics", dependencies=[Depends(authorize)])
     async def metrics():
+        """输出 Prometheus 指标；此运维端点需要内部令牌。"""
         return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
     @app.post("/internal/v1/shops/{shop_id}/stop", dependencies=[Depends(authorize)])
@@ -89,10 +96,12 @@ def register_routes(app, settings):
 
     @app.post("/internal/v1/agent-runs", dependencies=[Depends(authorize)])
     async def generate(input: RunRequest, x_shop_id: str = Header(default="")):
+        """接收 Spring 创建的 Agent 运行请求，核对店铺范围后交给对应 Runtime。"""
         if x_shop_id and x_shop_id != input.shop_id:
             raise HTTPException(409, "RUN_SCOPE_MISMATCH")
         return await (await app.state.pool.get(input.shop_id)).generate(input)
 
     @app.post("/internal/v1/model-config/test", dependencies=[Depends(authorize)])
     async def test_model(input: ModelConfiguration):
+        """测试管理员提交的模型配置；实际客服运行仍从 Spring 读取配置快照。"""
         return await test_configuration(settings, input)

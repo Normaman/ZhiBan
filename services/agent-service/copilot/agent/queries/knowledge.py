@@ -1,10 +1,12 @@
-"""Knowledge fact handlers; authority stays with Core and versioned sources."""
+"""知识查询工具的业务实现；知识快照由 Spring 管理并按版本传入。"""
 
 from ...business_errors import BusinessToolError
 from ...knowledge.hybrid import search
 
 
 async def knowledge(execution, source_type, params):
+    """按知识来源、商品范围和主题筛选，再检索并登记可引用证据。"""
+    # 先按来源和商品/主题缩小范围，再做语义/关键词召回，避免跨类资料混用。
     entries = [
         entry
         for entry in execution.context.get("knowledge", [])
@@ -22,6 +24,7 @@ async def knowledge(execution, source_type, params):
         entries = [e for e in entries if params.topic in e.get("topics", [])]
     query = params.query or str(execution.context.get("message", {}).get("content", ""))
     scoped_entries = entries
+    # search 可能走混合 RAG，也可能因未启用/故障而退化为 BM25；模式会被记录。
     entries, retrieval = await search(execution.context, scoped_entries, query)
     # A narrow scope may be browsed when the model omitted keywords. For large
     # collections or an explicit query, no lexical hit must not mean random facts.
@@ -83,6 +86,7 @@ async def knowledge(execution, source_type, params):
 
 
 async def product_knowledge(execution, params):
+    """组合店铺商品知识与平台商品属性，平台事实必须匹配同一个 goods_id。"""
     result = await execution.knowledge("product", params)
     goods_id = params.goods_id or (
         execution.context.get("product_context", {}).get("goods_id")
@@ -92,6 +96,7 @@ async def product_knowledge(execution, params):
     if not goods_id:
         return result
     metadata = execution.product_details.get(goods_id)
+    # 优先向 Spring 请求当前平台详情；仅在 connector 支持该接口时执行实时刷新。
     if metadata is None and callable(getattr(execution.connector, "product_detail", None)):
         try:
             detail = await execution.connector.product_detail(goods_id)
@@ -157,4 +162,5 @@ async def product_knowledge(execution, params):
 
 
 async def policies(execution, params):
+    """查询店铺政策知识；底层会限制到 shop_policy 来源。"""
     return await execution.knowledge("shop_policy", params)

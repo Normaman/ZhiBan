@@ -1,10 +1,12 @@
-"""Orders fact handlers; authority stays with Core and versioned sources."""
+"""订单查询工具；订单权威数据由 Spring/PDD 连接层提供。"""
 
 from ...business_errors import BusinessToolError
 
 
 async def order_details(execution, params):
+    """取得已验证归属的订单详情，整理已知字段和缺失字段为证据。"""
     order = execution.context.get("order_context", {})
+    # 上下文已有新鲜订单事实就直接使用；否则必须有已绑定订单号和买家引用再查询。
     if not order.get("fetched_at") or not order.get("order_id"):
         reference = execution.context.get("order_reference", {})
         buyer = execution.context.get("buyer_ref")
@@ -15,6 +17,7 @@ async def order_details(execution, params):
                 "evidence": [],
             }
         order = await execution.connector.order_detail(reference["order_id"], buyer)
+        # 再次核对返回订单号及买家归属，防止查询结果与当前会话错配。
         if order.get("order_id") != reference["order_id"] or (
             order.get("buyer_ref") is not None and order["buyer_ref"] != buyer
         ):
@@ -22,6 +25,7 @@ async def order_details(execution, params):
         execution.context["order_context"] = order
         if not order.get("fetched_at"):
             return {"error": "ORDER_FACTS_REQUIRED", "evidence": []}
+    # 只陈述平台已返回的字段；缺失状态不推断为待发货或其他状态。
     facts = ["订单商品：" + str(order.get("goods_name") or "未取得")]
     if order.get("order_status", "unknown") != "unknown" and order.get("status_text"):
         facts.append("平台订单状态：" + order["status_text"])

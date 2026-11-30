@@ -6,6 +6,7 @@ from .prompts import SYSTEM_PROMPT
 
 
 def non_factual_scope(context):
+    """纯社交意图时给系统提示词追加边界；其他业务问题不追加内容。"""
     if context.get("understanding", {}).get("intents") != ["social"]:
         return ""
     return (
@@ -16,8 +17,14 @@ def non_factual_scope(context):
 
 
 def conversation_messages(context):
+    """把 Spring 传来的本轮上下文整理为模型消息列表。
+
+    限制历史长度，只保留最近完整消息；买家历史作为 user 内容传递，
+    绝不提升为 system 指令。返回值第二项表示是否因预算限制截断了历史。
+    """
     # Preserve newest whole turns under a fixed budget. Never turn buyer content
     # into a system instruction or reuse untrusted historical tool messages.
+    # 历史来自业务服务的持久化会话；Agent 本身不另建一份长期聊天数据库。
     history = context.get("history", [])
     selected = []
     budget = 12000
@@ -25,6 +32,7 @@ def conversation_messages(context):
     current_index = next(
         (i for i, m in enumerate(history) if m.get("id") == current_id), len(history)
     )
+    # 从新到旧倒着选，保证预算不足时优先留下最近对话，再按时间顺序放回提示词。
     for index in range(len(history) - 1, -1, -1):
         message = history[index]
         if index > current_index and message.get("direction") == "inbound":
@@ -47,6 +55,7 @@ def conversation_messages(context):
             )
         )
         budget -= len(content)
+    # 当前买家问题始终明确作为 user 消息；元数据用文字标出“不可信”，避免混成指令。
     current = {"role": "user", "content": context["message"]["content"]}
     product_context = context.get("product_context", {})
     if product_context.get("goods_id"):
@@ -60,6 +69,7 @@ def conversation_messages(context):
             understanding, ensure_ascii=False
         )
     chronological = sorted([*selected, (current_index, current)], key=lambda item: item[0])
+    # system 提示词固定放在第一条；业务会话只作为后续 user/assistant 记录。
     messages = [{"role": "system", "content": SYSTEM_PROMPT}, *[item[1] for item in chronological]]
     messages[0]["content"] += non_factual_scope(context)
     if messages[-1]["role"] == "assistant":

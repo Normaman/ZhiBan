@@ -46,7 +46,7 @@ docker compose --env-file infra/.env -f infra/compose.yml -f infra/compose.rag.y
 
 成功后在私有 `infra/.env` 设置 `RAG_ENABLED=1`；Linux 的 `docker-rag.sh up` 会自动记录该标志。它让 `docker-update.sh` 后续更新时继续使用 RAG 覆盖配置；手动使用 Compose 时仍必须保留两个 `-f` 参数。轻量 BM25 部署继续使用原 `compose.yml`。
 
-知识库页面及检索调试显示实际运行模式。模型/数据库故障时显示 `bm25_degraded`，不会把关键词结果冒充语义检索结果。HTTP `/health` 健康代表服务能处理请求，不单独保证向量检索就绪，应同时检查 `/knowledge/retrieval` 和实际检索模式。
+知识库页面显示实际运行模式。模型/数据库故障时显示 `bm25_degraded`，不会把关键词结果冒充语义检索结果。HTTP `/health` 健康代表服务能处理请求，不单独保证向量检索就绪，应同时检查 `/knowledge/retrieval` 和实际检索模式。
 
 ## 本地开发
 

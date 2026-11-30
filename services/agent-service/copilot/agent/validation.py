@@ -1,4 +1,4 @@
-"""Validate citations, scope and reply content; request bounded recovery when needed."""
+"""检查草稿是否有依据、引用是否有效，并在允许时请求有限补查。"""
 
 import json
 
@@ -13,8 +13,16 @@ from .understanding import intent_history
 def build_validator(
     *, context, tools, client, settings, guidelines, verification, recover, record_call, scope
 ):
+    """创建绑定本次运行依赖的校验节点。
+
+    tools 暴露本轮查询结果；client 执行独立审核调用；recover 决定能否回到图中补查。
+    返回的 finalize_answer 函数会注册为 LangGraph 的 validate_draft 节点。
+    """
+
     async def finalize_answer(state):
+        """按顺序执行代码校验和模型审核，返回终态答案或恢复请求。"""
         social_only, inventory_question = scope()
+        # 工具要求人工或本轮调用被安全策略阻止时，停止自动生成路径。
         if tools.needs_human:
             return {
                 "answer": {
@@ -33,6 +41,7 @@ def build_validator(
                     "risk_codes": [tools.blocked_error],
                 }
             }
+        # 达到模型轮数上限时，补齐尚未执行工具的错误响应，避免留下半截工具协议。
         if state.get("calls"):
             # Finish the tool protocol even at the bound; never leave dangling
             # assistant tool calls in a provider request.
@@ -60,6 +69,7 @@ def build_validator(
         else:
             raw = state["messages"][-1]["content"]
             final_messages = state["messages"]
+        # 先用严格 JSON 契约解析；格式错误最多修复一次，不从任意文本中猜 JSON。
         try:
             answer = DraftAnswer.model_validate_json(raw or "")
         except ValidationError:
@@ -80,6 +90,7 @@ def build_validator(
             if response.tool_calls:
                 raise ValueError("AGENT_STEP_LIMIT")
             answer = DraftAnswer.model_validate_json(response.content or "")
+        # 非草稿结果按缺依据/需人工处理，不能当作已核实的客服回复。
         if answer.outcome != "draft":
             if (
                 answer.outcome == "insufficient_evidence"
@@ -107,6 +118,7 @@ def build_validator(
                     ],
                 }
             }
+        # 引用必须是本轮 executor 登记的证据 ID，不能接受模型编造的引用。
         if (not answer.evidence_ids and not social_only) or any(
             key not in tools.evidence for key in answer.evidence_ids
         ):
@@ -135,6 +147,7 @@ def build_validator(
         cards = tools.resolve_cards(answer)
         citations = [tools.evidence[key] for key in dict.fromkeys(answer.evidence_ids)]
         repair_evidence_ids = list(dict.fromkeys(answer.evidence_ids))
+        # 订单问题必须有平台订单来源证据，商品知识或客服规则不能代替订单事实。
         if context.get("understanding", {}).get("requires_order") and not any(
             c["source_type"] == "platform_order" for c in citations
         ):
@@ -149,6 +162,7 @@ def build_validator(
                     "risk_codes": ["ORDER_FACTS_REQUIRED"],
                 }
             }
+        # 库存是实时事实：回答前必须确认本轮取得了对应商品的实时库存证据。
         missing_inventory = inventory_question and not tools.has_inventory_evidence(
             answer.evidence_ids
         )
@@ -166,6 +180,7 @@ def build_validator(
             }
 
         async def check(candidate, sources):
+            """让独立审核提示词检查是否答到问题、是否超出证据或客服规范。"""
             record_call()
             response = await client.chat(
                 [
@@ -238,6 +253,7 @@ def build_validator(
                 raise ValueError("SOCIAL_INTENT_CONFLICT")
             return supported
 
+        # 模型若漏引已经查到的库存，可将现有证据加入检查；不能创建新证据。
         if missing_inventory:
             # A successful query can still be omitted by the model. Repair
             # with already fetched, same-product stock; never invent a source.
@@ -250,6 +266,7 @@ def build_validator(
             needs_repair = True
         else:
             needs_repair = not await check(answer, citations)
+        # 校验不通过时尝试有限恢复；恢复不可用或已到上限则转人工/返回依据不足。
         if needs_repair:
             issues = verification["checks"][-1]["issues"]
             if settings.nlu_enabled and any(

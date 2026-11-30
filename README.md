@@ -81,6 +81,7 @@ docker compose --env-file infra/.env -f infra/compose.yml up --build -d
 - [混合检索与 RAG 部署](docs/hybrid-rag.md)
 - [拼多多连接器技术说明](docs/pdd-connector-migration.md)
 - [任务队列与恢复机制](docs/job-queue.md)
+- [数据生命周期运维](docs/operations-data-lifecycle.md)
 - [离线评测与人工复核](docs/agent-evaluation.md)
 - [代码导览与开发运行手册](docs/code-guide.md) · [本地运行手册](docs/copilot-runbook.md)
 
