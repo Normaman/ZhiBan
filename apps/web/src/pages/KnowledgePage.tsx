@@ -63,6 +63,7 @@ export default function KnowledgePage({
   const [productRevision, setProductRevision] = useState(0);
   const [syncRunning, setSyncRunning] = useState(false);
   const [syncStarting, setSyncStarting] = useState(false);
+  const [section, setSection] = useState<"library" | "products">("library");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [topic, setTopic] = useState("");
   const [editor, setEditor] = useState<{
@@ -269,22 +270,28 @@ export default function KnowledgePage({
       )}
       <section className="page-heading">
         <div>
-          <h1>知识库</h1>
-          <p>管理商品知识、常见问答与客服回答规范。</p>
-          <small data-testid="retrieval-mode">
-            {retrievalMode === "hybrid"
-              ? "本地语义 + 关键词召回 · 重排"
-              : retrievalMode === "bm25"
-                ? "关键词检索"
-                : retrievalMode === "loading"
-                  ? "正在读取检索状态…"
-                  : retrievalMode === "bm25_degraded"
-                    ? "语义检索暂不可用，已降级关键词检索"
-                    : "无法读取检索状态"}
-          </small>
+          <h1>{section === "library" ? "知识资料" : "平台商品"}</h1>
+          <p>
+            {section === "library"
+              ? "维护客服问答、店铺规则和回答规范。"
+              : "查看平台商品及其分类、规格和详情同步情况。"}
+          </p>
+          {section === "library" && (
+            <small data-testid="retrieval-mode">
+              {retrievalMode === "hybrid"
+                ? "本地语义 + 关键词召回 · 重排"
+                : retrievalMode === "bm25"
+                  ? "关键词检索"
+                  : retrievalMode === "loading"
+                    ? "正在读取检索状态…"
+                    : retrievalMode === "bm25_degraded"
+                      ? "语义检索暂不可用，已降级关键词检索"
+                      : "无法读取检索状态"}
+            </small>
+          )}
         </div>
         <div className="heading-actions">
-          {canTransfer && (
+          {section === "library" && canTransfer && (
             <KnowledgeTransfer
               shop={shop}
               hasKnowledge={!!current}
@@ -292,23 +299,49 @@ export default function KnowledgePage({
               onDone={load}
             />
           )}
-          <button
-            className="secondary"
-            onClick={() => {
-              setMessage("");
-              setEditor({ base: baseline() });
-            }}
-          >
-            <Plus size={15} />
-            手动新增
-          </button>
-          <button
-            className="secondary"
-            onClick={() => fileInput.current?.click()}
-          >
-            <Upload size={15} />
-            导入资料
-          </button>
+          {section === "library" ? (
+            <>
+              <button
+                className="secondary"
+                onClick={() => {
+                  setMessage("");
+                  setEditor({ base: baseline() });
+                }}
+              >
+                <Plus size={15} />
+                手动新增
+              </button>
+              <button
+                className="secondary"
+                onClick={() => fileInput.current?.click()}
+              >
+                <Upload size={15} />
+                导入资料
+              </button>
+            </>
+          ) : (
+            <button
+              className="secondary"
+              disabled={syncRunning || syncStarting}
+              onClick={() =>
+                action(async () => {
+                  setSyncStarting(true);
+                  try {
+                    const result = await api<{
+                      metadata_sync?: { state: string };
+                    }>(`/shops/${shop.id}/products/sync`, {});
+                    setSyncRunning(result.metadata_sync?.state === "running");
+                    setProductRevision((value) => value + 1);
+                  } finally {
+                    setSyncStarting(false);
+                  }
+                }, "平台商品已同步。")
+              }
+            >
+              <RefreshCw size={15} />
+              {syncRunning || syncStarting ? "同步中…" : "同步商品"}
+            </button>
+          )}
           <input
             ref={fileInput}
             type="file"
@@ -319,29 +352,24 @@ export default function KnowledgePage({
               e.target.value = "";
             }}
           />
-          <button
-            className="secondary"
-            disabled={syncRunning || syncStarting}
-            onClick={() =>
-              action(async () => {
-                setSyncStarting(true);
-                try {
-                  const result = await api<{
-                    metadata_sync?: { state: string };
-                  }>(`/shops/${shop.id}/products/sync`, {});
-                  setSyncRunning(result.metadata_sync?.state === "running");
-                  setProductRevision((value) => value + 1);
-                } finally {
-                  setSyncStarting(false);
-                }
-              }, "平台商品已同步。")
-            }
-          >
-            <RefreshCw size={15} />
-            {syncRunning || syncStarting ? "同步中…" : "同步商品"}
-          </button>
         </div>
       </section>
+      <nav className="knowledge-section-nav" aria-label="知识库内容">
+        <button
+          className={section === "library" ? "active" : ""}
+          aria-current={section === "library" ? "page" : undefined}
+          onClick={() => setSection("library")}
+        >
+          知识资料 <span>{entries.length}</span>
+        </button>
+        <button
+          className={section === "products" ? "active" : ""}
+          aria-current={section === "products" ? "page" : undefined}
+          onClick={() => setSection("products")}
+        >
+          平台商品 <span>{products.length}</span>
+        </button>
+      </nav>
       {error && (
         <div role="alert" className="notification error">
           {error}
@@ -350,7 +378,7 @@ export default function KnowledgePage({
           </button>
         </div>
       )}
-      {!!imported.length && (
+      {section === "library" && !!imported.length && (
         <section className="card knowledge-import">
           <h2>待发布资料 · {imported.length} 条</h2>
           <p>导入内容尚未生效，请核对后发布；相同编号会替换原条目。</p>
@@ -401,109 +429,115 @@ export default function KnowledgePage({
           </button>
         </section>
       )}
-      <KnowledgeGovernance
-        products={products}
-        shop={shop}
-        username={username}
-        canReview={canTransfer}
-        revision={reviewRevision}
-        onPublished={async () => {
-          await load();
-          setMessage("知识版本已更新；已有回复草稿需重新生成。");
-        }}
-      />
-      <div className="knowledge-layout">
-        <section className="card">
-          <div className="card-heading">
-            <h2>已发布资料</h2>
-            <span>{entries.length} 条</span>
-          </div>
-          <p
-            className="knowledge-help"
-            data-testid="knowledge-change-result"
-            aria-live="polite"
-          >
-            {message}
-          </p>
-          <KnowledgeLibrary
-            key={`${shop.id}:${current?.id || "empty"}`}
-            entries={entries}
-            products={products}
-            selectedId={selectedId}
-            onSelect={setSelectedId}
-            topic={topic}
-            onTopic={setTopic}
-            onEdit={(entry) => {
-              setMessage("");
-              setEditor({ entry, base: baseline() });
-            }}
-            onRemove={(entry) => {
-              setMessage("");
-              setRemoval({
-                name: entry.title || entry.source_id,
-                ids: [entry.source_id],
-                base: baseline(),
-              });
-            }}
-            onRemoveDocument={(name) => {
-              setMessage("");
-              setRemoval({
-                name,
-                ids: entries
-                  .filter((e) => e.document_name === name)
-                  .map((e) => e.source_id),
-                base: baseline(),
-              });
-            }}
-          />
-          <details className="version-history">
-            <summary>历史版本 · {versions.length}</summary>
-            {versions.map((v) => (
-              <div key={v.id}>
-                <span>{new Date(v.created_at).toLocaleString("zh-CN")}</span>
-                <small>{v.id === current?.id ? "当前生效" : "历史快照"}</small>
-                {v.id !== current?.id && (
-                  <button
-                    className="secondary"
-                    onClick={() =>
-                      action(async () => {
-                        await publish(
-                          JSON.parse(v.snapshot),
-                          current?.id || "",
-                        );
-                        setMessage("回滚变更已保存为草稿，请提交审核。");
-                      })
-                    }
-                  >
-                    申请恢复
-                  </button>
-                )}
-              </div>
-            ))}
-          </details>
-          <details className="knowledge-guide">
-            <summary>支持的格式与更新说明</summary>
-            <p>
-              支持 TXT、Markdown、CSV、DOCX、XLSX、文字型 PDF（最多 5 MB）和
-              JSON 模板（最多 1 MB）；扫描件、图片及旧版 DOC/XLS 暂不支持。
-            </p>
-            <p>
-              编辑和删除先保存为变更草稿，审核发布后生效；历史版本保留，已有回复草稿需重新生成。再次导入同名文件会替换该文件的全部条目，包括手动修改。
-            </p>
-            <a
-              download="店铺知识模板.json"
-              href={`data:application/json;charset=utf-8,${encodeURIComponent(template)}`}
+      {section === "library" && (
+        <KnowledgeGovernance
+          products={products}
+          shop={shop}
+          username={username}
+          canReview={canTransfer}
+          revision={reviewRevision}
+          onPublished={async () => {
+            await load();
+            setMessage("知识版本已更新；已有回复草稿需重新生成。");
+          }}
+        />
+      )}
+      {section === "library" && (
+        <div className="knowledge-layout">
+          <section className="card">
+            <div className="card-heading">
+              <h2>已发布资料</h2>
+              <span>{entries.length} 条</span>
+            </div>
+            <p
+              className="knowledge-help"
+              data-testid="knowledge-change-result"
+              aria-live="polite"
             >
-              下载导入模板
-            </a>
-          </details>
-        </section>
-      </div>
-      <ProductCatalog
-        shopId={shop.id}
-        revision={productRevision}
-        onSyncStateChange={setSyncRunning}
-      />
+              {message}
+            </p>
+            <KnowledgeLibrary
+              key={`${shop.id}:${current?.id || "empty"}`}
+              entries={entries}
+              products={products}
+              selectedId={selectedId}
+              onSelect={setSelectedId}
+              topic={topic}
+              onTopic={setTopic}
+              onEdit={(entry) => {
+                setMessage("");
+                setEditor({ entry, base: baseline() });
+              }}
+              onRemove={(entry) => {
+                setMessage("");
+                setRemoval({
+                  name: entry.title || entry.source_id,
+                  ids: [entry.source_id],
+                  base: baseline(),
+                });
+              }}
+              onRemoveDocument={(name) => {
+                setMessage("");
+                setRemoval({
+                  name,
+                  ids: entries
+                    .filter((e) => e.document_name === name)
+                    .map((e) => e.source_id),
+                  base: baseline(),
+                });
+              }}
+            />
+            <details className="version-history">
+              <summary>历史版本 · {versions.length}</summary>
+              {versions.map((v) => (
+                <div key={v.id}>
+                  <span>{new Date(v.created_at).toLocaleString("zh-CN")}</span>
+                  <small>{v.id === current?.id ? "当前生效" : "历史快照"}</small>
+                  {v.id !== current?.id && (
+                    <button
+                      className="secondary"
+                      onClick={() =>
+                        action(async () => {
+                          await publish(
+                            JSON.parse(v.snapshot),
+                            current?.id || "",
+                          );
+                          setMessage("回滚变更已保存为草稿，请提交审核。");
+                        })
+                      }
+                    >
+                      申请恢复
+                    </button>
+                  )}
+                </div>
+              ))}
+            </details>
+            <details className="knowledge-guide">
+              <summary>支持的格式与更新说明</summary>
+              <p>
+                支持 TXT、Markdown、CSV、DOCX、XLSX、文字型 PDF（最多 5 MB）和
+                JSON 模板（最多 1 MB）；扫描件、图片及旧版 DOC/XLS 暂不支持。
+              </p>
+              <p>
+                编辑和删除先保存为变更草稿，审核发布后生效；历史版本保留，已有回复草稿需重新生成。再次导入同名文件会替换该文件的全部条目，包括手动修改。
+              </p>
+              <a
+                download="店铺知识模板.json"
+                href={`data:application/json;charset=utf-8,${encodeURIComponent(template)}`}
+              >
+                下载导入模板
+              </a>
+            </details>
+          </section>
+        </div>
+      )}
+      {section === "products" && (
+        <ProductCatalog
+          shopId={shop.id}
+          revision={productRevision}
+          onSyncStateChange={setSyncRunning}
+        />
+      )}
     </>
   );
 }

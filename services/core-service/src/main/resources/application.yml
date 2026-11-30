@@ -2,7 +2,7 @@ server:
   port: ${PORT:8080}
   servlet:
     session:
-      timeout: 30m
+      timeout: 12h
       cookie:
         name: PDD_SESSION
         path: /

@@ -17,6 +17,8 @@ import org.springframework.session.web.http.DefaultCookieSerializer;
 
 @Configuration
 public class SessionConfiguration {
+  private static final int SESSION_IDLE_SECONDS = 12 * 60 * 60;
+
   @Bean CookieSerializer sessionCookies(@Value("${server.servlet.session.cookie.secure:false}") boolean secure,
       @Value("${PUBLIC_DOMAIN:}") String domain) {
     if (!domain.isBlank() && !secure) throw new IllegalArgumentException("Public deployment requires SESSION_COOKIE_SECURE=true");
@@ -26,13 +28,13 @@ public class SessionConfiguration {
     cookie.setUseHttpOnlyCookie(true);
     cookie.setUseSecureCookie(secure);
     cookie.setSameSite("Lax");
-    cookie.setCookieMaxAge(12*60*60);
+    cookie.setCookieMaxAge(SESSION_IDLE_SECONDS);
     return cookie;
   }
 
   @Configuration
   @ConditionalOnProperty(name="copilot.session-store",havingValue="redis",matchIfMissing=true)
-  @EnableRedisIndexedHttpSession(maxInactiveIntervalInSeconds=1800,redisNamespace="${copilot.session-namespace:copilot:security:sessions:v1}")
+  @EnableRedisIndexedHttpSession(maxInactiveIntervalInSeconds=SESSION_IDLE_SECONDS,redisNamespace="${copilot.session-namespace:copilot:security:sessions:v1}")
   static class SharedSessions {}
 
   /** Explicit opt-in for isolated tests and local development; never an outage fallback. */
@@ -42,7 +44,7 @@ public class SessionConfiguration {
   static class LocalSessions {
     @Bean LocalSessionRepository sessionRepository() {
       var repository = new LocalSessionRepository(new ConcurrentHashMap<>());
-      repository.setDefaultMaxInactiveInterval(Duration.ofMinutes(30));
+      repository.setDefaultMaxInactiveInterval(Duration.ofSeconds(SESSION_IDLE_SECONDS));
       return repository;
     }
   }

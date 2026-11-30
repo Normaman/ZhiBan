@@ -131,7 +131,7 @@ export default function ProductCatalog({
           <small>
             {products.length} 件 ·{" "}
             {updated
-              ? `列表核对于 ${new Date(updated).toLocaleString("zh-CN")}`
+              ? `商品列表最近核对于 ${new Date(updated).toLocaleString("zh-CN")}`
               : "尚未同步"}
           </small>
         </div>
@@ -172,22 +172,25 @@ export default function ProductCatalog({
         >
           <p>
             {sync.state === "running"
-              ? "商品同步中"
+              ? "分类与规格补充中"
               : sync.failed
-                ? "部分商品详情未同步，可重新同步"
-                : "商品已同步"}
+                ? "最近一次分类与规格同步有失败项"
+                : "最近一次分类与规格同步已完成"}
             <span>
               {sync.completed + sync.failed + (sync.skipped || 0)} /{" "}
               {sync.total}
-              {` · 更新 ${sync.completed} 件 · 复用 ${sync.skipped || 0} 件`}
+              {` 件 · 更新 ${sync.completed} · 复用 ${sync.skipped || 0}`}
               {sync.failed ? ` · ${sync.failed} 件失败` : ""}
             </span>
           </p>
           {sync.updated_at && (
             <small>
-              更新于 {new Date(sync.updated_at).toLocaleString("zh-CN")}
+              任务更新时间 {new Date(sync.updated_at).toLocaleString("zh-CN")}
             </small>
           )}
+          <small className="catalog-sync-note">
+            任务数量按启动时的商品列表统计，可能与当前商品数量不同。
+          </small>
           <progress
             aria-label="商品详情同步进度"
             value={sync.completed + sync.failed + (sync.skipped || 0)}

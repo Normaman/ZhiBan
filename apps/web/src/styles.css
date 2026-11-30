@@ -399,6 +399,38 @@ button > svg,
   align-items: center;
   gap: 16px;
 }
+.knowledge-section-nav {
+  display: flex;
+  gap: 8px;
+  margin: 0 32px 20px;
+  padding: 4px;
+  width: fit-content;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #f4f5f7;
+}
+.knowledge-section-nav button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.knowledge-section-nav button.active {
+  background: #fff;
+  color: var(--text);
+  box-shadow: 0 1px 4px #1f293714;
+}
+.knowledge-section-nav button span {
+  color: var(--secondary);
+  font-size: 12px;
+}
 .human-pill {
   display: flex;
   align-items: center;
@@ -2765,6 +2797,12 @@ button > svg,
 .catalog-sync-progress.warning {
   background: #fff7e9;
 }
+.catalog-sync-note {
+  display: block;
+  margin-top: 5px;
+  color: #6e7787;
+  font-size: 12px;
+}
 .product-category {
   line-height: 1.6;
   overflow-wrap: anywhere;
@@ -3759,6 +3797,10 @@ button > svg,
   }
 }
 @media (max-width: 600px) {
+  .knowledge-section-nav {
+    margin-right: 16px;
+    margin-left: 16px;
+  }
   .orders-page {
     padding: 4px 14px 24px;
   }
