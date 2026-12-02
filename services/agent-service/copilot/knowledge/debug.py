@@ -21,10 +21,17 @@ class SearchRequest(BaseModel):
 async def inspect(request):
     started = time.monotonic()
     context = request.context
+    def applies(entry):
+        ids = {str(value) for value in entry.get("goods_ids", []) if value}
+        if entry.get("goods_id"):
+            ids.add(str(entry["goods_id"]))
+        if entry.get("product_scope") == "all" or not ids:
+            return True
+        return request.goods_id is not None and request.goods_id in ids
     entries = [e for e in context.get("knowledge", [])
                if (not request.source_type or e.get("source_type") == request.source_type)
                and (not request.topic or request.topic in e.get("topics", []))
-               and (not request.goods_id or str(e.get("goods_id", "")) == request.goods_id)]
+               and (not request.goods_id or applies(e))]
     if request.mode == "bm25":
         found = rank(entries, request.query)
         metadata = {"mode": "bm25"}

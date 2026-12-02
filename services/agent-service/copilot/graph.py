@@ -30,6 +30,7 @@ class State(TypedDict, total=False):
     risk_codes: list[str]
     evidence: list[dict]
     outcome: str
+    resolution: str
     content: str
     engine: str
     model: str
@@ -281,16 +282,21 @@ class DraftGraph:
         else:
             entries = [e for e in context.get("knowledge", []) if topic in e.get("topics", [])]
             if topic == "spec":
-                matching = [e for e in entries if e.get("goods_id") and str(e["goods_id"]) in text]
+                context_id = str(context.get("product_context", {}).get("goods_id") or "")
+                def applies(entry):
+                    ids = {str(value) for value in entry.get("goods_ids", []) if value}
+                    if entry.get("goods_id"):
+                        ids.add(str(entry["goods_id"]))
+                    return entry.get("product_scope") == "all" or not ids or context_id in ids
+                entries = [e for e in entries if applies(e)]
+                matching = [e for e in entries if any(
+                    str(value) in text for value in (
+                        e.get("goods_ids") or ([e["goods_id"]] if e.get("goods_id") else [])
+                    )
+                )]
                 if matching:
-                    entries = matching
-                elif context.get("product_context", {}).get("goods_id"):
-                    entries = [
-                        e
-                        for e in entries
-                        if str(e.get("goods_id")) == context["product_context"]["goods_id"]
-                    ]
-                elif len(entries) > 1:
+                    entries = matching + [e for e in entries if e.get("product_scope") == "all"]
+                elif len(entries) > 1 and not context_id:
                     return {
                         "outcome": "insufficient_evidence",
                         "evidence": [],
@@ -413,6 +419,7 @@ class DraftGraph:
             "conversation_revision": context["conversation_revision"],
             "knowledge_version": context.get("knowledge_version"),
             "outcome": state["outcome"],
+            "resolution": state.get("resolution", "answer"),
             "content": state["content"],
             "citations": state.get("evidence", []),
             "risk_codes": state.get("risk_codes", []),

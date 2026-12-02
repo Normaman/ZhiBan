@@ -209,9 +209,10 @@ export default function KnowledgeLibrary({
                 </span>
                 <span>
                   {selected.source_type === "product"
-                    ? products.find(
-                        (p) => String(p.goods_id) === selected.goods_id,
-                      )?.goods_name || "未绑定商品"
+                    ? selected.product_scope === "all" || (!selected.goods_id && !selected.goods_ids?.length)
+                      ? "全店商品"
+                      : (selected.goods_ids?.length ? selected.goods_ids : selected.goods_id ? [selected.goods_id] : [])
+                          .map(id => products.find(p => String(p.goods_id) === id)?.goods_name || id).join("、") || "未绑定商品"
                     : "全店适用"}
                 </span>
                 <span>

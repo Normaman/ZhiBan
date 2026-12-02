@@ -397,6 +397,7 @@ async def test_usage_parser_does_not_replay_metadata_or_store_untrusted_usage_fi
     from test_model_agent import settings
 
     response = SimpleNamespace(
+        status_code=200,
         content=b"response",
         raise_for_status=lambda: None,
         json=lambda: {

@@ -127,6 +127,7 @@ const messages: Record<string, string> = {
   CONNECTOR_REGISTRY_WRITE_FAILED: "店铺已核验，但连接器登记失败，请重试授权。",
   CONNECTOR_REGISTRY_INVALID: "连接器登记资料异常，请联系部署管理员。",
   KNOWLEDGE_PRODUCT_REQUIRED: "请先同步商品，并为商品资料选择对应商品。",
+  KNOWLEDGE_REJECTION_NOTE_REQUIRED: "请填写退回原因。",
   INVALID_KNOWLEDGE_TITLE: "资料名称不能为空或超过 120 字。",
   INVALID_KNOWLEDGE_TOPICS: "资料类型与适用问题不一致，请重新选择。",
   CONVERSATION_VERSION_CONFLICT: "会话已有更新，请核对最新消息后重新操作。",

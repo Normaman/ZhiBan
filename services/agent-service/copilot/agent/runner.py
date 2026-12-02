@@ -347,7 +347,7 @@ class ModelAgent:
                 timeout=self.settings.agent_timeout,
             )
             answer = result["answer"]
-            if answer["outcome"] == "draft":
+            if answer["outcome"] == "draft" and answer.get("resolution") != "clarify":
                 answer["citations"] = [*answer["citations"], *guidelines]
         except Exception as error:
             # Only allowlisted codes survive. Provider errors can contain secrets.
@@ -363,6 +363,7 @@ class ModelAgent:
                     "INVALID_PRODUCT_CARDS",
                     "SOCIAL_TOOL_NOT_ALLOWED",
                     "SOCIAL_INTENT_CONFLICT",
+                    "INVALID_CLARIFICATION",
                 }
                 else "MODEL_TIMEOUT"
                 if isinstance(error, (TimeoutError, asyncio.TimeoutError, httpx.TimeoutException))
@@ -385,6 +386,7 @@ class ModelAgent:
                     "INVALID_PRODUCT_CARDS": "草稿中的商品卡片未通过核验，请重新生成或人工核实。",
                     "SOCIAL_TOOL_NOT_ALLOWED": "当前回应超出非业务交流范围，请重新生成或人工核实。",
                     "SOCIAL_INTENT_CONFLICT": "本条消息包含业务诉求，不能仅作礼貌回应。请重新生成或人工核实。",
+                    "INVALID_CLARIFICATION": "澄清问题格式不正确，请重新生成或人工核实。",
                     "AGENT_STEP_LIMIT": "本次查询达到处理上限，请缩小问题范围或重新生成。",
                     "VERIFICATION_FAILED": "依据检查未完成，请重新生成或人工核实。",
                     "MODEL_TIMEOUT": "模型处理超时，请重新生成或人工接管。",
@@ -398,6 +400,7 @@ class ModelAgent:
             }
         return {
             **answer,
+            "resolution": answer.get("resolution", "answer"),
             "engine": "llm_agent",
             "model": self.settings.llm_model,
             "tool_trace": tools.trace,

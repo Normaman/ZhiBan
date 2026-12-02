@@ -139,6 +139,15 @@ export default function DraftPanel({
           (pending) => pending.message_id === question.message_id,
         )),
   );
+  const draftQuestions = (draft?.question_results || []).filter(
+    (question) => question.outcome === "draft",
+  );
+  const hasClarification =
+    run?.resolution === "clarify" ||
+    draftQuestions.some((question) => question.resolution === "clarify");
+  const hasDirectAnswer = draftQuestions.some(
+    (question) => question.resolution !== "clarify",
+  );
   const rejectedReasons =
     check && !check.supported
       ? check.issues
@@ -363,7 +372,7 @@ export default function DraftPanel({
                 open={draft.covered_questions.length > 1}
               >
                 <summary>
-                  本次草稿覆盖 {draft.covered_questions.length} 条咨询
+                  {hasClarification ? "本次澄清涉及" : "本次草稿覆盖"} {draft.covered_questions.length} 条咨询
                 </summary>
                 <ol>
                   {draft.covered_questions.map((q) => (
@@ -372,7 +381,11 @@ export default function DraftPanel({
                     </li>
                   ))}
                 </ol>
-                <small>请确认最终回复已回答以上咨询，再点击发送。</small>
+                <small>
+                  {hasClarification
+                    ? "发送澄清问题后等待买家补充，不代表原咨询已解决。"
+                    : "请确认最终回复已回答以上咨询，再点击发送。"}
+                </small>
               </details>
             )}
             {!!unresolvedQuestions.length && (
@@ -413,9 +426,22 @@ export default function DraftPanel({
               </details>
             )}
             <div className="section-label">
-              <span>建议回复</span>
+              <span>
+                {hasClarification
+                  ? hasDirectAnswer
+                    ? "回复草稿（含澄清问题）"
+                    : "建议先澄清"
+                  : "建议回复"}
+              </span>
               <span>{edited ? "已人工编辑" : "待你核对"}</span>
             </div>
+            {hasClarification && (
+              <p className="knowledge-help">
+                {hasDirectAnswer
+                  ? "草稿中包含需买家补充信息的问题，请核对后再发送。"
+                  : "这是向买家确认缺失信息的问题，不代表 Agent 已回答原咨询。"}
+              </p>
+            )}
             <div className="agent-execution" data-testid="agent-execution">
               <span>{engineLabel}</span>
               <IntentDetails run={run} />

@@ -99,6 +99,7 @@ public class ConversationService {
                     "model",
                     "tool_trace",
                     "model_calls",
+                    "resolution",
                     "history_truncated",
                     "missing_requirements",
                     "verification",

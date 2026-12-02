@@ -109,13 +109,23 @@ public class KnowledgeService {
               || title.length() > 120))
         throw new ResponseStatusException(
             HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_KNOWLEDGE_TITLE");
-      if ("product".equals(entry.get("source_type"))
-          && (!(entry.get("goods_id") instanceof String goodsId)
-              || goodsId.isBlank()
-              || goodsId.length() > 200
-              || (checkProductCatalog && !productIds.contains(goodsId))))
-        throw new ResponseStatusException(
-            HttpStatus.UNPROCESSABLE_ENTITY, "KNOWLEDGE_PRODUCT_REQUIRED");
+      if ("product".equals(entry.get("source_type"))) {
+        String scope = Objects.toString(entry.get("product_scope"),
+            entry.get("goods_id") != null || entry.get("goods_ids") != null ? "selected" : "all");
+        if (!Set.of("all", "selected").contains(scope))
+          throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_KNOWLEDGE_SCOPE");
+        var scopedIds = new LinkedHashSet<String>();
+        if (scope.equals("selected")) {
+          if (entry.get("goods_ids") instanceof List<?> values)
+            for (Object value : values) if (value instanceof String id) scopedIds.add(id);
+          if (entry.get("goods_id") instanceof String legacyId) scopedIds.add(legacyId);
+        }
+        if ((scope.equals("selected") && scopedIds.isEmpty())
+            || scopedIds.stream().anyMatch(id -> id.isBlank() || id.length() > 200
+                || (checkProductCatalog && !productIds.contains(id))))
+          throw new ResponseStatusException(
+              HttpStatus.UNPROCESSABLE_ENTITY, "KNOWLEDGE_PRODUCT_REQUIRED");
+      }
       if ("product".equals(entry.get("source_type"))
           && !Set.of("spec", "recommendation").containsAll((List<?>) entry.get("topics")))
         throw new ResponseStatusException(

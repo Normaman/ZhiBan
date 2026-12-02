@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 class DraftAnswer(BaseModel):
     """模型最后交给业务层的草稿格式；extra=forbid 会拒绝多余字段。"""
     model_config = ConfigDict(extra="forbid", strict=True)
-    outcome: str = Field(pattern="^(draft|needs_human|insufficient_evidence)$")
+    outcome: str = Field(pattern="^(draft|clarify|needs_human|insufficient_evidence)$")
     content: str = Field(min_length=1, max_length=4000)
     evidence_ids: list[str] = Field(default_factory=list, max_length=20)
     product_card_ids: list[str] = Field(default_factory=list, max_length=3)

@@ -271,7 +271,7 @@ function WorkbenchApp() {
             ) : visibleTab === "orders" ? (
               <OrdersPage shop={shop} />
             ) : visibleTab === "knowledge" ? (
-              <Knowledge shop={shop} action={action} canTransfer={!!isAdmin} username={session.user} />
+              <Knowledge shop={shop} action={action} canTransfer={!!isAdmin} />
             ) : visibleTab === "settings" && isAdmin ? (
               <ModelSettings action={action} busy={busy} />
             ) : visibleTab === "workspace" && isAdmin ? (

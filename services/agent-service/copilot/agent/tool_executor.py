@@ -50,6 +50,7 @@ class ToolExecutor:
         self.catalog_products = None
         self.product_details = {}
         self.card_options = {}
+        self.invalid_card_selection = False
         self.trace = []
         self.needs_human = False
         self.slots = asyncio.Semaphore(concurrency)
@@ -127,11 +128,13 @@ class ToolExecutor:
         return options
 
     def resolve_cards(self, answer):
-        """检查模型选择的商品卡片 ID 是否来自本轮候选，并确保卡片有证据引用。"""
+        """解析可选商品卡片；无效选择会丢弃卡片，不阻断有有效依据的文字草稿。"""
         if len(set(answer.product_card_ids)) != len(answer.product_card_ids) or any(
             key not in self.card_options for key in answer.product_card_ids
         ):
-            raise ValueError("INVALID_PRODUCT_CARDS")
+            self.invalid_card_selection = True
+            answer.product_card_ids = []
+            return []
         for key in answer.product_card_ids:
             evidence_id = self.card_options[key]["evidence_id"]
             if evidence_id not in answer.evidence_ids:

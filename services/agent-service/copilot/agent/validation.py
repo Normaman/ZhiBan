@@ -82,7 +82,7 @@ def build_validator(
                     *final_messages,
                     {
                         "role": "user",
-                        "content": "上一条最终回答不符合约定的 JSON 格式。请仅输出一个 JSON 对象，字段为 outcome、content、evidence_ids、product_card_ids；自然语言只能放在 content 字段，不要添加前后说明或代码块。只使用已经返回的证据和 card_options 中的商品 ID，不新增事实或引用，不调用工具。有无或选购咨询有合适卡片时选择1–2款，否则 product_card_ids 为空数组。资料不足仍须标记 insufficient_evidence。",
+                        "content": "上一条最终回答不符合约定的 JSON 格式。请仅输出一个 JSON 对象，字段为 outcome、content、evidence_ids、product_card_ids；outcome 只能是 draft、clarify、needs_human、insufficient_evidence。自然语言只能放在 content 字段，不要添加前后说明或代码块。只使用已经返回的证据和 card_options 中的商品 ID，不新增事实或引用，不调用工具。有无或选购咨询有合适卡片时选择1–2款，否则 product_card_ids 为空数组。资料不足仍须标记 insufficient_evidence；只需买家补充对象或条件时可返回一个不含事实的澄清问题，evidence_ids 与 product_card_ids 留空。",
                     },
                 ],
                 use_tools=False,
@@ -90,6 +90,23 @@ def build_validator(
             if response.tool_calls:
                 raise ValueError("AGENT_STEP_LIMIT")
             answer = DraftAnswer.model_validate_json(response.content or "")
+        if answer.outcome == "clarify":
+            if (
+                answer.evidence_ids
+                or answer.product_card_ids
+                or not answer.content.rstrip().endswith(("?", "？"))
+            ):
+                raise ValueError("INVALID_CLARIFICATION")
+            return {
+                "answer": {
+                    "outcome": "draft",
+                    "resolution": "clarify",
+                    "content": answer.content,
+                    "citations": [],
+                    "product_cards": [],
+                    "risk_codes": [],
+                }
+            }
         # 非草稿结果按缺依据/需人工处理，不能当作已核实的客服回复。
         if answer.outcome != "draft":
             if (
@@ -265,12 +282,24 @@ def build_validator(
             verification["checks"].append({"supported": False, "issues": ["citation_missing"]})
             needs_repair = True
         else:
-            needs_repair = not await check(answer, citations)
+            supported = await check(answer, citations)
+            needs_repair = tools.invalid_card_selection or not supported
+            if tools.invalid_card_selection:
+                verification["checks"][-1]["issues"] = list(
+                    dict.fromkeys(
+                        [*verification["checks"][-1]["issues"], "invalid_product_card_selection"]
+                    )
+                )
         # 校验不通过时尝试有限恢复；恢复不可用或已到上限则转人工/返回依据不足。
         if needs_repair:
             issues = verification["checks"][-1]["issues"]
             if settings.nlu_enabled and any(
-                issue not in {"response_guideline", "reply_verbosity"} for issue in issues
+                issue not in {
+                    "response_guideline",
+                    "reply_verbosity",
+                    "invalid_product_card_selection",
+                }
+                for issue in issues
             ):
                 recovery = recover(state, issues)
                 if recovery:
@@ -283,7 +312,7 @@ def build_validator(
                         "role": "system",
                         "content": SYSTEM_PROMPT
                         + non_factual_scope(context)
-                        + "\n仅修正下方草稿：只用所给证据，回答当前问题，处理检查原因并保留必要条件。不得调用工具或声称已执行操作；依据不足时返回 insufficient_evidence。保持原 JSON 结构。",
+                        + "\n仅修正下方草稿：只用所给证据，回答当前问题，处理检查原因并保留必要条件。不得调用工具或声称已执行操作；商品卡片选择未通过校验时，本次不要再添加商品卡片，并删除文字中依赖该卡片的表达；若买家补充信息后才能继续，可只提出一个澄清问题并返回 clarify，evidence_ids 与 product_card_ids 留空；依据不足且无需买家澄清时返回 insufficient_evidence。保持原 JSON 结构。",
                     },
                     {
                         "role": "user",
@@ -319,6 +348,23 @@ def build_validator(
             if repair.tool_calls:
                 raise ValueError("DRAFT_NOT_SUPPORTED")
             revised = DraftAnswer.model_validate_json(repair.content or "")
+            if revised.outcome == "clarify":
+                if (
+                    revised.evidence_ids
+                    or revised.product_card_ids
+                    or not revised.content.rstrip().endswith(("?", "？"))
+                ):
+                    raise ValueError("INVALID_CLARIFICATION")
+                return {
+                    "answer": {
+                        "outcome": "draft",
+                        "resolution": "clarify",
+                        "content": revised.content,
+                        "citations": [],
+                        "product_cards": [],
+                        "risk_codes": [],
+                    }
+                }
             if revised.outcome != "draft":
                 return {
                     "answer": {

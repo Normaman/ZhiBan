@@ -168,6 +168,7 @@ export interface ReplyDraft {
   question_results?: {
     message_id: string;
     outcome: string;
+    resolution?: "answer" | "clarify" | "mixed" | "handoff" | "insufficient_evidence";
     risk_codes?: string[];
     verification?: VerificationSummary;
   }[];
@@ -217,6 +218,7 @@ export interface VerificationSummary {
 }
 
 export interface AgentRun {
+  resolution?: "answer" | "clarify" | "mixed" | "handoff" | "insufficient_evidence";
   understanding?: {
     intents?: string[];
     risk_flags?: string[];
@@ -343,6 +345,8 @@ export interface KnowledgeEntry {
   topics: string[];
   text: string;
   goods_id?: string;
+  goods_ids?: string[];
+  product_scope?: "all" | "selected";
 }
 
 export interface KnowledgeVersion {

@@ -4,6 +4,7 @@ Supports providers exposing the Chat Completions tool-calling protocol. Credenti
 prompts, tool arguments and raw provider responses never enter application logs.
 """
 
+import asyncio
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
@@ -70,15 +71,32 @@ class LLMClient:
             if parallel_tool_calls is not None:
                 body["parallel_tool_calls"] = parallel_tool_calls
         # 每次请求使用有界超时；关闭环境代理继承，避免服务端请求意外走个人代理。
+        body_url = self.settings.llm_url.rstrip("/") + "/chat/completions"
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(20, connect=5), follow_redirects=False, trust_env=False
         ) as client:
-            response = await client.post(
-                self.settings.llm_url.rstrip("/") + "/chat/completions",
-                headers={"Authorization": "Bearer " + self.settings.llm_key},
-                json=body,
-            )
-            response.raise_for_status()
+            # Inference is read-only, so one short retry is safe for transient
+            # transport failures, rate limits, and provider/server errors.
+            # Authentication, request validation, and other 4xx errors stop.
+            for attempt in range(2):
+                try:
+                    response = await client.post(
+                        body_url,
+                        headers={"Authorization": "Bearer " + self.settings.llm_key},
+                        json=body,
+                    )
+                except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError):
+                    if attempt:
+                        raise
+                    await asyncio.sleep(0.5)
+                    continue
+                if response.status_code == 429 or response.status_code >= 500:
+                    if attempt:
+                        response.raise_for_status()
+                    await asyncio.sleep(0.5)
+                    continue
+                response.raise_for_status()
+                break
             if len(response.content) > 256000:
                 raise ValueError("MODEL_RESPONSE_TOO_LARGE")
             # 解析并限制响应大小、调用数量和类型，避免异常响应进入后续执行流程。

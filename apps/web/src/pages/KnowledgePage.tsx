@@ -8,7 +8,6 @@ import KnowledgeRemoval from "../components/KnowledgeRemoval";
 import KnowledgeLibrary from "../components/KnowledgeLibrary";
 import ProductCatalog from "../components/ProductCatalog";
 import KnowledgeTransfer from "../components/KnowledgeTransfer";
-import KnowledgeGovernance from "../components/KnowledgeGovernance";
 import { knowledgeTopics as topics } from "../knowledge";
 import type {
   Shop,
@@ -34,7 +33,8 @@ const template = JSON.stringify(
         source_id: "product-spec",
         title: "商品参数",
         source_type: "product",
-        goods_id: "请替换为平台商品编号",
+        product_scope: "selected",
+        goods_ids: ["请替换为平台商品编号"],
         topics: ["spec"],
         text: "",
       },
@@ -49,16 +49,13 @@ export default function KnowledgePage({
   shop,
   action,
   canTransfer = false,
-  username,
 }: {
   shop: Shop;
   action: PerformAction;
   canTransfer?: boolean;
-  username: string;
 }) {
   const [retrievalMode, setRetrievalMode] = useState("loading");
   const [versions, setVersions] = useState<KnowledgeVersion[]>([]);
-  const [reviewRevision, setReviewRevision] = useState(0);
   const [products, setProducts] = useState<Product[]>([]);
   const [productRevision, setProductRevision] = useState(0);
   const [syncRunning, setSyncRunning] = useState(false);
@@ -126,7 +123,7 @@ export default function KnowledgePage({
   async function publish(next: KnowledgeEntry[], baseVersion: string) {
     if (next.length > 500) throw new Error("知识条目过多，请分批整理。");
     try {
-      await api(`/shops/${shop.id}/knowledge/proposals`, {
+      await api(`/shops/${shop.id}/knowledge`, {
         version: versionId(),
         entries: next,
         base_version: baseVersion,
@@ -135,7 +132,7 @@ export default function KnowledgePage({
       if (e instanceof ApiError && e.status === 409) await load();
       throw e;
     }
-    setReviewRevision((value) => value + 1);
+    await load();
   }
   async function readFile(file?: File) {
     if (!file) return;
@@ -173,12 +170,16 @@ export default function KnowledgePage({
           throw new Error(
             "资料格式不完整，或条目编号重复。请按模板填写真实资料。",
           );
-        if (
-          row.source_type === "product" &&
-          (typeof row.goods_id !== "string" ||
-            !products.some((p) => String(p.goods_id) === row.goods_id))
-        )
-          throw new Error("商品资料需要绑定已同步的商品编号。");
+        let goodsIds: string[] = [];
+        if (row.source_type === "product") {
+          goodsIds = Array.isArray(row.goods_ids)
+            ? row.goods_ids.filter((id: unknown): id is string => typeof id === "string")
+            : typeof row.goods_id === "string" ? [row.goods_id] : [];
+          const scope = row.product_scope || (goodsIds.length ? "selected" : "all");
+          if (!(["all", "selected"] as string[]).includes(scope) ||
+            (scope === "selected" && (!goodsIds.length || goodsIds.some(id => !products.some(p => String(p.goods_id) === id)))))
+            throw new Error("请为商品资料选择全店适用，或绑定一个以上已同步商品。");
+        }
         ids.add(row.source_id);
         return {
           source_id: row.source_id,
@@ -191,7 +192,12 @@ export default function KnowledgePage({
           text: row.text,
           ...(row.valid_from ? { valid_from: row.valid_from } : {}),
           ...(row.valid_until ? { valid_until: row.valid_until } : {}),
-          ...(row.source_type === "product" ? { goods_id: row.goods_id } : {}),
+          ...(row.source_type === "product" ? {
+            product_scope: row.product_scope || (goodsIds.length ? "selected" : "all"),
+            ...(row.product_scope === "all" || (!row.product_scope && !goodsIds.length)
+              ? {} : { goods_ids: goodsIds }),
+            ...(goodsIds.length === 1 ? { goods_id: goodsIds[0] } : {}),
+          } : {}),
         };
       });
       setImported(preview);
@@ -224,7 +230,7 @@ export default function KnowledgePage({
             await publish([...keep, ...incoming], documentFile.base.version);
             setTopic("");
             setSelectedId(first.source_id);
-            setMessage("资料变更已保存为草稿，请在变更审核中提交。");
+            setMessage("资料已发布并生效。");
           }}
         />
       )}
@@ -247,7 +253,7 @@ export default function KnowledgePage({
             setEditor(null);
             setTopic("");
             setSelectedId(entry.source_id);
-            setMessage("资料变更已保存为草稿，审核发布后生效。");
+            setMessage("资料已发布并生效。");
           }}
         />
       )}
@@ -264,7 +270,7 @@ export default function KnowledgePage({
               removal.base.version,
             );
             setRemoval(null);
-            setMessage("移除操作已保存为草稿，审核发布后生效。");
+            setMessage("资料已移除并生效。");
           }}
         />
       )}
@@ -413,10 +419,10 @@ export default function KnowledgePage({
                 setImportBase(null);
                 setTopic("");
                 setSelectedId(imported[0]?.source_id || null);
-              }, "导入资料已保存为待审核草稿。")
+              }, "资料已发布并生效。")
             }
           >
-            保存草稿
+            发布资料
           </button>
           <button
             className="secondary"
@@ -428,19 +434,6 @@ export default function KnowledgePage({
             取消导入
           </button>
         </section>
-      )}
-      {section === "library" && (
-        <KnowledgeGovernance
-          products={products}
-          shop={shop}
-          username={username}
-          canReview={canTransfer}
-          revision={reviewRevision}
-          onPublished={async () => {
-            await load();
-            setMessage("知识版本已更新；已有回复草稿需重新生成。");
-          }}
-        />
       )}
       {section === "library" && (
         <div className="knowledge-layout">
@@ -502,11 +495,11 @@ export default function KnowledgePage({
                             JSON.parse(v.snapshot),
                             current?.id || "",
                           );
-                          setMessage("回滚变更已保存为草稿，请提交审核。");
+                          setMessage("已恢复到所选知识版本。");
                         })
                       }
                     >
-                      申请恢复
+                      恢复此版本
                     </button>
                   )}
                 </div>
@@ -519,7 +512,7 @@ export default function KnowledgePage({
                 JSON 模板（最多 1 MB）；扫描件、图片及旧版 DOC/XLS 暂不支持。
               </p>
               <p>
-                编辑和删除先保存为变更草稿，审核发布后生效；历史版本保留，已有回复草稿需重新生成。再次导入同名文件会替换该文件的全部条目，包括手动修改。
+                编辑、导入和删除会立即生效，历史版本保留，已有回复草稿需重新生成。再次导入同名文件会替换该文件的全部条目，包括手动修改。
               </p>
               <a
                 download="店铺知识模板.json"

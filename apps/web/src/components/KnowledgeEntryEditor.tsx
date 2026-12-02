@@ -22,7 +22,13 @@ export default function KnowledgeEntryEditor({
   const [title, setTitle] = useState(entry?.title || "");
   const [text, setText] = useState(entry?.text || "");
   const [topic, setTopic] = useState(entry?.topics[0] || initialTopic);
-  const [goodsId, setGoodsId] = useState(entry?.goods_id || "");
+  const initialGoodsIds = entry?.goods_ids?.length
+    ? entry.goods_ids
+    : entry?.goods_id ? [entry.goods_id] : [];
+  const [goodsIds, setGoodsIds] = useState<string[]>(initialGoodsIds);
+  const [productScope, setProductScope] = useState<"all" | "selected">(
+    entry?.product_scope || (initialGoodsIds.length ? "selected" : "all"),
+  );
   const localTime = (value?: string) => value
     ? new Date(new Date(value).getTime() - new Date(value).getTimezoneOffset() * 60000).toISOString().slice(0,16) : "";
   const [validFrom, setValidFrom] = useState(localTime(entry?.valid_from));
@@ -68,7 +74,9 @@ export default function KnowledgeEntryEditor({
               text: text.trim(),
               source_type: productTopic ? "product" : "shop_policy",
               topics: [topic],
-              goods_id: productTopic ? goodsId : undefined,
+              goods_id: productTopic && productScope === "selected" && goodsIds.length === 1 ? goodsIds[0] : undefined,
+              goods_ids: productTopic && productScope === "selected" ? goodsIds : undefined,
+              product_scope: productTopic ? productScope : undefined,
               classification_method: "manual",
               valid_from: validFrom ? new Date(validFrom).toISOString() : undefined,
               valid_until: validUntil ? new Date(validUntil).toISOString() : undefined,
@@ -112,22 +120,46 @@ export default function KnowledgeEntryEditor({
             </select>
           </label>
           {productTopic && (
-            <label>
-              适用商品
-              <select
-                value={goodsId}
-                onChange={(e) => setGoodsId(e.target.value)}
-                required
-                disabled={busy}
-              >
-                <option value="">选择平台商品</option>
-                {products.map((p) => (
-                  <option key={p.goods_id} value={String(p.goods_id)}>
-                    {p.goods_name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <fieldset className="knowledge-product-scope" disabled={busy}>
+              <legend>适用商品</legend>
+              <label>
+                <input type="radio" name="product-scope" checked={productScope === "all"}
+                  onChange={() => setProductScope("all")} />
+                全店商品（也适用于之后新增的商品）
+              </label>
+              <label>
+                <input type="radio" name="product-scope" checked={productScope === "selected"}
+                  onChange={() => setProductScope("selected")} />
+                指定商品
+              </label>
+              {productScope === "selected" && (
+                <>
+                  <div className="knowledge-product-scope-actions">
+                    <button type="button" className="secondary" onClick={() => setGoodsIds(products.map(p => String(p.goods_id)))}>
+                      全选当前商品
+                    </button>
+                    <button type="button" className="secondary" onClick={() => setGoodsIds([])}>
+                      清空
+                    </button>
+                    <span>已选 {goodsIds.length} 件</span>
+                  </div>
+                  <div className="knowledge-product-options">
+                    {products.map((p) => {
+                      const id = String(p.goods_id);
+                      return (
+                        <label key={id}>
+                          <input type="checkbox" checked={goodsIds.includes(id)}
+                            onChange={(event) => setGoodsIds(current => event.target.checked
+                              ? [...current, id]
+                              : current.filter(value => value !== id))} />
+                          <span>{p.goods_name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </fieldset>
           )}
           <label>
             资料内容
@@ -167,7 +199,7 @@ export default function KnowledgeEntryEditor({
             onChange={event => setValidFrom(event.target.value)} disabled={busy} /></label>
           <label>失效时间（可选）<input type="datetime-local" value={validUntil}
             min={validFrom || undefined} onChange={event => setValidUntil(event.target.value)} disabled={busy} /></label>
-          <small>保存为变更草稿，提交审核并发布后生效。</small>
+          <small>保存后立即更新知识库。</small>
         </div>
         <div className="document-import-footer">
           <button
@@ -184,11 +216,11 @@ export default function KnowledgeEntryEditor({
               busy ||
               !title.trim() ||
               !text.trim() ||
-              (productTopic &&
-                !products.some((p) => String(p.goods_id) === goodsId))
+              (productTopic && productScope === "selected" &&
+                (!goodsIds.length || goodsIds.some(id => !products.some((p) => String(p.goods_id) === id))))
             }
           >
-            {busy ? "正在保存…" : "保存草稿"}
+            {busy ? "正在保存…" : "保存并生效"}
           </button>
         </div>
       </form>

@@ -131,9 +131,15 @@ public class KnowledgeTransferService {
     var missing = new TreeSet<String>();
     if (!unchanged) {
       for (var entry : merged.values()) {
-        if ("product".equals(entry.get("source_type"))
-            && !productIds.contains(Objects.toString(entry.get("goods_id"), "")))
-          missing.add(Objects.toString(entry.get("goods_id"), ""));
+        if ("product".equals(entry.get("source_type"))) {
+          var scopedIds = new LinkedHashSet<String>();
+          if (!"all".equals(entry.get("product_scope"))) {
+            if (entry.get("goods_ids") instanceof List<?> values)
+              for (Object value : values) if (value instanceof String id) scopedIds.add(id);
+            if (entry.get("goods_id") instanceof String id) scopedIds.add(id);
+          }
+          for (String id : scopedIds) if (!productIds.contains(id)) missing.add(id);
+        }
       }
     }
     var entries = new ArrayList<>(merged.values());

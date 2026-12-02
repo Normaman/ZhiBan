@@ -20,6 +20,7 @@ async def generate_batch(context, settings, generate_single):
                 {
                     "message_id": q["message_id"],
                     "outcome": result["outcome"],
+                    "resolution": result.get("resolution", "answer"),
                     "risk_codes": result.get("risk_codes", []),
                     "verification": result.get("verification", {}),
                     "understanding": result.get("understanding", {}),
@@ -88,6 +89,7 @@ async def generate_batch(context, settings, generate_single):
             {
                 "message_id": question["message_id"],
                 "outcome": outcome,
+                "resolution": value.get("resolution", "answer"),
                 "risk_codes": value.get("risk_codes", []),
                 "verification": value.get("verification", {}),
                 "understanding": value.get("understanding", {}),
@@ -98,7 +100,12 @@ async def generate_batch(context, settings, generate_single):
         "message_id": context["message_id"],
         "conversation_revision": context["conversation_revision"],
         "knowledge_version": context.get("knowledge_version"),
-        "outcome": "draft" if answered else "needs_human",
+        "outcome": "draft"
+        if answered
+        else "needs_human"
+        if any(question["outcome"] == "needs_human" for question in results)
+        else "insufficient_evidence",
+        "resolution": _batch_resolution(results, bool(answered)),
         "content": "\n\n".join(answers)
         if answered
         else "本轮未生成可用回复。请查看下方每条咨询的处理原因，补充信息或单独重试。",
@@ -121,3 +128,22 @@ async def generate_batch(context, settings, generate_single):
         "question_results": results,
         "product_cards": list({c["goods_id"]: c for c in cards}.values())[:3],
     }
+
+
+def _batch_resolution(results, has_draft):
+    """Summarize whether the batch answered, clarified, or needs more work."""
+    if not has_draft:
+        return (
+            "handoff"
+            if any(question["outcome"] == "needs_human" for question in results)
+            else "insufficient_evidence"
+        )
+    drafts = [question for question in results if question["outcome"] == "draft"]
+    if len(drafts) != len(results):
+        return "mixed"
+    clarifications = sum(question["resolution"] == "clarify" for question in drafts)
+    if clarifications == len(drafts):
+        return "clarify"
+    if clarifications:
+        return "mixed"
+    return "answer"

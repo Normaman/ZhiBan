@@ -2265,6 +2265,55 @@ button > svg,
 .knowledge-editor .danger {
   background: #bf3038;
 }
+.knowledge-product-scope {
+  min-width: 0;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--line, #d9dee7);
+  border-radius: 12px;
+}
+.knowledge-product-scope > label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+}
+.knowledge-product-scope input {
+  width: auto;
+}
+.knowledge-product-scope-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0;
+}
+.knowledge-product-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 12px;
+  max-height: 180px;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--line, #d9dee7);
+  border-radius: 8px;
+}
+.knowledge-product-options label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+}
+.knowledge-product-options label span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 580px) {
+  .knowledge-product-options {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 @media (max-width: 960px) {
   .audit-overview {
     margin-right: 20px;
@@ -3875,30 +3924,16 @@ button > svg,
 .camoufox-login-screen img { display: block; width: 100%; height: auto; }
 .camoufox-login-viewer > p { margin: 0 0 12px; }
 .camoufox-login-viewer .pdd-auth-actions { margin-top: 16px; flex-wrap: wrap; }
-/* Knowledge review and retrieval keep long source text inside bounded panels. */
-.knowledge-governance, .knowledge-retrieval-debug { margin-bottom: 16px; min-width: 0; }
-.knowledge-governance > summary, .knowledge-retrieval-debug > summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
-.knowledge-proposal-grid { display: grid; grid-template-columns: minmax(180px, 260px) minmax(0, 1fr); gap: 20px; margin-top: 16px; }
-.knowledge-proposal-grid nav { display: flex; flex-direction: column; gap: 8px; max-height: 420px; overflow: auto; }
-.knowledge-proposal-grid nav button { white-space: normal; text-align: left; overflow-wrap: anywhere; }
-.knowledge-review-detail { min-width: 0; max-height: 600px; overflow: auto; }
-.knowledge-review-detail > details, .knowledge-search-hit { padding: 10px 0; border-bottom: 1px solid var(--border, #e5e7eb); }
-.knowledge-diff-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
+.knowledge-retrieval-debug { margin-bottom: 16px; min-width: 0; }
+.knowledge-retrieval-debug > summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
 .knowledge-retrieval-debug form { display: grid; gap: 12px; margin-top: 16px; }
 .knowledge-search-controls { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(160px, 2fr) minmax(120px, 1fr) auto; gap: 12px; align-items: end; }
-.knowledge-retrieval-debug label, .knowledge-review-detail > label { display: grid; gap: 6px; min-width: 0; }
-.knowledge-retrieval-debug input, .knowledge-retrieval-debug select, .knowledge-review-detail > label > input:not([type=checkbox]) { width: 100%; min-width: 0; }
-@media (max-width: 900px) { .knowledge-proposal-grid, .knowledge-search-controls { grid-template-columns: minmax(0, 1fr); } }
+.knowledge-retrieval-debug label { display: grid; gap: 6px; min-width: 0; }
+.knowledge-retrieval-debug input, .knowledge-retrieval-debug select { width: 100%; min-width: 0; }
+@media (max-width: 900px) { .knowledge-search-controls { grid-template-columns: minmax(0, 1fr); } }
 
 .workspace-members li { flex-wrap: wrap; gap: 10px; }
 .workspace-members .member-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
-.knowledge-proposal-editor { width: min(1120px, calc(100vw - 32px)); max-width: calc(100vw - 32px); }
-.knowledge-proposal-editor .document-import-body { min-height: 0; overflow: auto; }
-.knowledge-merge-conflict { padding: 12px 0; border-bottom: 1px solid var(--border, #e5e7eb); }
-.knowledge-merge-options { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 16px; }
-.knowledge-merge-options p { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
-.knowledge-review-history { padding-left: 20px; }
 @media (max-width: 720px) {
-  .knowledge-merge-options { grid-template-columns: minmax(0,1fr); }
   .workspace-members .member-actions { margin-left: 0; width: 100%; }
 }

@@ -19,7 +19,17 @@ async def knowledge(execution, source_type, params):
             if params.scope == "current"
             else None
         )
-        entries = [e for e in entries if (not goods_id or str(e.get("goods_id")) == goods_id)]
+        def applies(entry):
+            scope = entry.get("product_scope")
+            ids = {str(value) for value in entry.get("goods_ids", []) if value}
+            if entry.get("goods_id"):
+                ids.add(str(entry["goods_id"]))
+            if scope == "all" or (scope is None and not ids):
+                return True
+            if not goods_id:
+                return False
+            return str(goods_id) in ids
+        entries = [e for e in entries if applies(e)]
     else:
         entries = [e for e in entries if params.topic in e.get("topics", [])]
     query = params.query or str(execution.context.get("message", {}).get("content", ""))
@@ -62,11 +72,7 @@ async def knowledge(execution, source_type, params):
                     "evidence_text": entry["text"],
                     "knowledge_topics": entry.get("topics", []),
                     "source_authority": "shop_published",
-                    **(
-                        {"goods_id": str(entry["goods_id"])}
-                        if source_type == "product" and entry.get("goods_id")
-                        else {}
-                    ),
+                    **({"goods_id": str(goods_id)} if source_type == "product" and goods_id else {}),
                     **{
                         key: entry[key]
                         for key in ("document_name", "source_location", "title")
@@ -79,8 +85,8 @@ async def knowledge(execution, source_type, params):
         "multiple_products": source_type == "product"
         and len(entries) > 1
         and (
-            any(not entry.get("goods_id") for entry in entries)
-            or len({str(entry.get("goods_id")) for entry in entries}) > 1
+            any(entry.get("product_scope") == "all" or not (entry.get("goods_id") or entry.get("goods_ids")) for entry in entries)
+            or len({str(value) for entry in entries for value in (entry.get("goods_ids") or ([entry["goods_id"]] if entry.get("goods_id") else []))}) > 1
         ),
     }
 
