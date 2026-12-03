@@ -14,7 +14,15 @@ from .knowledge.documents import DocumentRequest
 from .knowledge.import_service import preview
 from .metrics import logger
 from .model_configuration import ModelConfiguration, test_configuration
+"""
+这个文件就是 Agent 服务的"对外接口清单"：告诉 Spring "你可以调我这些接口"。所以它要写的东西就三件：
 
+哪些接口可以被调（路由）；
+
+调之前怎么验证你身份（鉴权）；
+
+出错了怎么统一回复（异常处理）。
+"""
 
 def register_routes(app, settings):
     """注册 Agent 服务的 HTTP 路由和中间件；业务数据仍由 Spring Core 管理。"""

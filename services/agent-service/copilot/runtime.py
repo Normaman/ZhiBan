@@ -11,7 +11,10 @@ from .contracts import RunRequest
 from .graph import DraftGraph
 from .metrics import JOBS
 from .model_configuration import snapshot
-
+"""
+Runtime 是“任务编排层”：领任务、取上下文/配置、控并发和超时、调图、回传、释放租约，
+它调图，不跑图。
+"""
 
 class Runtime:
     """管理一个店铺的 Spring 客户端、Agent 图和并发槽位。"""
