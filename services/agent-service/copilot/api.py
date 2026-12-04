@@ -72,7 +72,7 @@ def register_routes(app, settings):
         """容器健康检查端点；只报告服务状态及当前是否配置模型。"""
         return {
             "status": "ok",
-            "agent_mode": "model" if settings.model_configured else "extractive",
+            "agent_mode": "model" if settings.model_configured else "disabled",
         }
 
     @app.get("/metrics", dependencies=[Depends(authorize)])

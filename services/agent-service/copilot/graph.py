@@ -1,32 +1,19 @@
-"""客服草稿外层 LangGraph：先过安全门，再选择检索路径或模型 Agent。"""
+"""客服草稿外层 LangGraph：校验任务边界，再交给模型 Agent。"""
 
 import asyncio
-import re
-import time
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
 from .agent.batch import generate_batch
-from .agent.intent import asks_inventory
 from .agent.runner import ModelAgent
 from .agent.understanding import analyze, normalized, prohibited_reply, risk_flags
 from .knowledge.guidelines import response_guidelines
-from .knowledge.hybrid import search
-
-TOPICS = [
-    ("shipping", r"发货|到货|多久|什么时候|物流|配送|ship|deliver"),
-    ("inventory", r"库存|现货|有货|stock"),
-    ("policy", r"售后|退换|无理由|保修|policy|warranty"),
-    ("recommendation", r"推荐|价格|多少钱|买哪|recommend|price"),
-    ("spec", r"规格|尺寸|材质|容量|成分|参数|怎么用|spec|size|material"),
-]
 
 
 class State(TypedDict, total=False):
     """外层图共享状态。节点返回部分字段，LangGraph 将更新合并回此状态。"""
     context: dict
-    topic: str
     risk_codes: list[str]
     evidence: list[dict]
     outcome: str
@@ -44,7 +31,7 @@ class State(TypedDict, total=False):
 
 
 class DraftGraph:
-    """一次客服问题从安全判断、证据准备到草稿结果的流程图。"""
+    """一次客服问题从规则检查、模型决策到草稿结果的流程图。"""
 
     def __init__(self, settings, connector):
         """保存依赖并编译外层图；后续每条消息调用同一编译图。"""
@@ -55,28 +42,20 @@ class DraftGraph:
         graph = StateGraph(State)
         graph.add_node("policy_gate", self.gate)
         graph.add_node("understand", self.understand)
-        graph.add_node("retrieve", self.retrieve)
         graph.add_node("compose", self.compose)
         graph.add_node("model_agent", self.run_model)
-        # 主干：START → policy_gate →（理解/检索/人工收尾）→ END。
+        # 主干：安全检查 → 模型理解 → 内层模型/工具循环；无模型时安全停止。
         # model_agent 内部另有工具循环，外层图不展开其节点细节。
         graph.add_edge(START, "policy_gate")
-        # 安全门直接发现问题时去 compose 收尾；否则有模型走意图理解，无模型走检索。
+        # 安全门发现问题或模型未配置时直接结束，不执行工具查询。
         graph.add_conditional_edges(
             "policy_gate",
-            lambda s: (
-                "compose"
-                if s.get("outcome")
-                else "understand"
-                if settings.model_configured
-                else "retrieve"
-            ),
+            lambda s: "compose" if s.get("outcome") else "understand",
         )
         # 意图理解发现风险就收尾转人工；安全时才进入模型工具 Agent。
         graph.add_conditional_edges(
             "understand", lambda s: "compose" if s.get("outcome") else "model_agent"
         )
-        graph.add_edge("retrieve", "compose")
         graph.add_edge("compose", END)
         graph.add_edge("model_agent", END)
         self.graph = graph.compile()
@@ -112,21 +91,29 @@ class DraftGraph:
                 "risk_codes": ["UNSUPPORTED_MESSAGE_TYPE"],
                 "evidence": [],
             }
-        if len(pending) > 1 and not self.settings.model_configured:
+        if msg["message_type"] not in {
+            "text",
+            "emotion",
+            "goods_inquiry",
+            "goods_spec",
+            "order_info",
+        }:
             return {
                 "outcome": "needs_human",
-                "risk_codes": ["MULTI_QUESTION_MODEL_REQUIRED"],
+                "risk_codes": ["UNSUPPORTED_MESSAGE_TYPE"],
+                "evidence": [],
+            }
+        if not self.settings.model_configured:
+            return {
+                "outcome": "needs_human",
+                "risk_codes": ["MODEL_NOT_CONFIGURED"],
                 "evidence": [],
             }
         buyer_text = "" if msg["message_type"] == "order_info" else text
         flags = risk_flags(buyer_text + "\n" + history)
         if any(normalized(term) in normalized(buyer_text) for term in self.settings.handoff_terms):
             flags.append("configured_handoff")
-        if flags and (
-            not self.settings.model_configured
-            or not self.settings.nlu_enabled
-            or "configured_handoff" in flags
-        ):
+        if flags and (not self.settings.nlu_enabled or "configured_handoff" in flags):
             return {
                 "outcome": "needs_human",
                 "risk_codes": ["MANDATORY_HANDOFF"],
@@ -140,44 +127,13 @@ class DraftGraph:
                 "risk_codes": ["RESPONSE_GUIDELINES_TOO_LONG"],
                 "evidence": [],
             }
-        if context.get("product_context", {}).get("ambiguous") and not (
-            self.settings.model_configured and self.settings.nlu_enabled
-        ):
+        if context.get("product_context", {}).get("ambiguous") and not self.settings.nlu_enabled:
             return {
                 "outcome": "needs_human",
                 "risk_codes": ["PRODUCT_CONTEXT_AMBIGUOUS"],
                 "evidence": [],
             }
-        if response_guidelines(context) and not self.settings.model_configured:
-            return {
-                "outcome": "needs_human",
-                "risk_codes": ["RESPONSE_GUIDELINES_REQUIRE_MODEL"],
-                "evidence": [],
-            }
-        if msg["message_type"] not in {
-            "text",
-            "emotion",
-            "goods_inquiry",
-            "goods_spec",
-            "order_info",
-        }:
-            return {
-                "outcome": "needs_human",
-                "risk_codes": ["UNSUPPORTED_MESSAGE_TYPE"],
-                "evidence": [],
-            }
-        topic = (
-            "inventory"
-            if asks_inventory(text)
-            else next((name for name, pattern in TOPICS if re.search(pattern, text, re.I)), None)
-        )
-        if topic is None and not self.settings.model_configured:
-            return {
-                "outcome": "insufficient_evidence",
-                "risk_codes": ["INTENT_UNCLEAR"],
-                "evidence": [],
-            }
-        return {"topic": topic or "unknown", "risk_codes": []}
+        return {"risk_codes": []}
 
     async def understand(self, state):
         """调用意图分析模型；失败或识别到风险诉求时安全地转人工。"""
@@ -223,144 +179,32 @@ class DraftGraph:
         result = await self.agent.generate(state["context"])
         return {**result, "evidence": result["citations"]}
 
-    async def retrieve(self, state):
-        """模型未配置时的有限检索路径：取证据后走抽取式回复，不调用生成模型。"""
-        context = state["context"]
-        topic = state["topic"]
-        text = context["message"]["content"]
-        evidence = []
-        retrieval_trace = []
-        if topic in {"inventory", "recommendation"}:
-            try:
-                products = await self.connector.products()
-            except Exception:
-                return {
-                    "outcome": "insufficient_evidence",
-                    "evidence": [],
-                    "risk_codes": ["LIVE_PRODUCT_QUERY_FAILED"],
-                }
-            # Prefer an explicit ID/name. Never assert a particular item's stock from another item.
-            matching = [
-                p
-                for p in products
-                if str(p.get("goods_id", "")) in text
-                or (p.get("goods_name") and p["goods_name"] in text)
-            ]
-            context_id = context.get("product_context", {}).get("goods_id")
-            if (
-                not matching
-                and context_id
-                and re.fullmatch(
-                    r"(?:这款|这个|该商品|这件商品|现在|目前|请问|还有|有|的|是|吗|呢|啊|？|\?|库存|现货|有货|多少|剩余|剩|几|张|件|个|枚|片|包|盒|套|袋|本|条|双|瓶|支|卷|数量|还有货|\s)+",
-                    text,
-                )
-            ):
-                matching = [p for p in products if str(p.get("goods_id")) == context_id]
-            if topic == "inventory" and not matching and len(products) != 1:
-                return {
-                    "outcome": "insufficient_evidence",
-                    "evidence": [],
-                    "risk_codes": ["PRODUCT_AMBIGUOUS"],
-                }
-            for p in (matching or products)[:5]:
-                facts = [p.get("goods_name", "")]
-                if p.get("price") is not None:
-                    facts.append("接口显示价格：" + str(p["price"]) + " 元")
-                if p.get("quantity") is not None:
-                    facts.append("接口显示库存：" + str(p["quantity"]))
-                elif topic == "inventory":
-                    continue
-                evidence.append(
-                    {
-                        "source_type": "platform_product",
-                        "source_id": str(p["goods_id"]),
-                        "source_version": p["fetched_at"],
-                        "fetched_at": p["fetched_at"],
-                        "evidence_text": "；".join(facts),
-                    }
-                )
-        else:
-            entries = [e for e in context.get("knowledge", []) if topic in e.get("topics", [])]
-            if topic == "spec":
-                context_id = str(context.get("product_context", {}).get("goods_id") or "")
-                def applies(entry):
-                    ids = {str(value) for value in entry.get("goods_ids", []) if value}
-                    if entry.get("goods_id"):
-                        ids.add(str(entry["goods_id"]))
-                    return entry.get("product_scope") == "all" or not ids or context_id in ids
-                entries = [e for e in entries if applies(e)]
-                matching = [e for e in entries if any(
-                    str(value) in text for value in (
-                        e.get("goods_ids") or ([e["goods_id"]] if e.get("goods_id") else [])
-                    )
-                )]
-                if matching:
-                    entries = matching + [e for e in entries if e.get("product_scope") == "all"]
-                elif len(entries) > 1 and not context_id:
-                    return {
-                        "outcome": "insufficient_evidence",
-                        "evidence": [],
-                        "risk_codes": ["PRODUCT_AMBIGUOUS"],
-                    }
-            retrieval_started = time.monotonic()
-            ranked, retrieval = await search(context, entries, text)
-            retrieval_trace = [
-                {
-                    "name": "search_customer_service_knowledge",
-                    "status": "ok",
-                    "duration_ms": int((time.monotonic() - retrieval_started) * 1000),
-                    "retrieval": retrieval,
-                }
-            ]
-            entries = ranked or (
-                entries if retrieval["mode"] != "hybrid" and len(entries) <= 5 else []
-            )
-            for e in entries[:5]:
-                if topic == "spec" and e["source_type"] != "product":
-                    continue
-                if topic in {"shipping", "policy"} and e["source_type"] != "shop_policy":
-                    continue
-                evidence.append(
-                    {
-                        "source_type": e["source_type"],
-                        "source_id": e["source_id"],
-                        "source_version": context["knowledge_version"],
-                        "evidence_text": e["text"],
-                        **{
-                            key: e[key]
-                            for key in ("document_name", "source_location", "title")
-                            if key in e
-                        },
-                    }
-                )
-        return {
-            "evidence": evidence,
-            "tool_trace": retrieval_trace,
-            "outcome": "draft" if evidence else "insufficient_evidence",
-            "risk_codes": [] if evidence else ["NO_VERIFIED_EVIDENCE"],
-        }
-
     async def compose(self, state):
-        """把依据不足、需人工或检索到的材料整理成工作台可显示的结果。"""
+        """整理规则拦截、配置缺失或需人工处理的结果。"""
         outcome = state.get("outcome", "insufficient_evidence")
+        risks = state.get("risk_codes", [])
         clarification = (
             "还不能确定数量问题指的是当前库存还是每份包含数量，请人工确认。"
             if state.get("understanding", {}).get("quantity_meaning") == "unclear"
             else "暂时没能确定这条消息的具体诉求，请人工核实。"
         )
         if outcome != "draft":
+            if "MODEL_NOT_CONFIGURED" in risks:
+                content = "模型尚未配置，无法生成回复草稿。请管理员完成模型配置后重试。"
+            elif "ORDER_DETAILS_INCOMPLETE" in risks:
+                content = "订单归属已核对，但平台本次未返回所需的发货、物流或售后状态，请人工核实。"
+            elif state.get("order_context") and "INTENT_UNCLEAR" in risks:
+                content = "已核对订单归属，请说明要咨询的订单问题。"
+            elif "ORDER_FACTS_REQUIRED" in risks:
+                content = "需要核对该买家的订单事实，请关联订单后查询；不能按通用规则猜测订单进度。"
+            elif "INTENT_UNCLEAR" in risks:
+                content = clarification
+            elif outcome == "needs_human":
+                content = "该咨询需要人工核实处理。"
+            else:
+                content = "当前依据不足，请补充商品信息或转人工核实。"
             return {
-                "content": "订单归属已核对，但平台本次未返回所需的发货、物流或售后状态，请人工核实。"
-                if "ORDER_DETAILS_INCOMPLETE" in state.get("risk_codes", [])
-                else "已核对订单归属，请说明要咨询的订单问题。"
-                if state.get("order_context") and "INTENT_UNCLEAR" in state.get("risk_codes", [])
-                else "需要核对该买家的订单事实，请关联订单后查询；不能按通用规则猜测订单进度。"
-                if "ORDER_FACTS_REQUIRED" in state.get("risk_codes", [])
-                else clarification
-                if "INTENT_UNCLEAR" in state.get("risk_codes", [])
-                else "该咨询需要人工核实处理。"
-                if outcome == "needs_human"
-                else "当前依据不足，请补充商品信息或转人工核实。",
+                "content": content,
                 "engine": "llm_agent"
                 if state.get("understanding", {}).get("source") == "model"
                 else "policy",
@@ -368,17 +212,7 @@ class DraftGraph:
                 if state.get("understanding", {}).get("source") == "model"
                 else None,
             }
-        evidence = state["evidence"]
-        engine = "extractive"
-        content = "您好，查询到以下资料：\n" + "\n".join(e["evidence_text"] for e in evidence)
-        if len(content) > 4000:
-            return {
-                "content": "资料较长，请人工查看依据后回复。",
-                "outcome": "needs_human",
-                "engine": "policy",
-                "risk_codes": ["EVIDENCE_TOO_LONG"],
-            }
-        return {"content": content, "evidence": evidence, "engine": engine}
+        return {"content": "本次处理未生成可用回复，请重新运行或转人工。", "engine": "policy"}
 
     async def _generate_single(self, context):
         """处理单条咨询；将超时、安全拒绝等情况归一化为统一结果结构。"""
